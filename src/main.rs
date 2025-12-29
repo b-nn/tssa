@@ -5,10 +5,10 @@ use std::{f32::consts::PI, time::Instant, vec};
 use macroquad::prelude::*;
 
 const GRAVITY: f32 = 80.0;
-const VIRTUAL_WIDTH: u32 = 1920 / 8;
-const VIRTUAL_HEIGHT: u32 = 1080 / 8;
+const VIRTUAL_WIDTH: u32 = 1920 / 4;
+const VIRTUAL_HEIGHT: u32 = 1080 / 4;
 
-const USE_ANTIALIASING: bool = true;
+const USE_ANTIALIASING: bool = false;
 
 // fn limit_point(point: Vec2) -> Vec2 {
 //     let mut point = vec2(point.x, point.y);
@@ -46,8 +46,8 @@ fn project(point: &Vec3, camera: &Camera) -> (Vec2, f32) {
 fn global_to_screen(point: Vec3) -> (Vec2, f32) {
     if !USE_ANTIALIASING {
         let z = point.z.max(0.01);
-        let x = ((point.x / z + 1.0) / 2.0) * screen_width();
-        let y = ((point.y / z - 1.0) / -2.0) * screen_height();
+        let x = ((point.x / z + 1.0) / 2.0) * VIRTUAL_WIDTH as f32;
+        let y = ((point.y / z - 1.0) / -2.0) * VIRTUAL_HEIGHT as f32;
         (Vec2 { x: x, y: y }, point.length())
     } else {
         let z = point.z.max(0.01);
@@ -103,11 +103,7 @@ fn project_planes(
         let point2 = project(&points[pair[1] as usize], camera);
         let point3 = project(&points[pair[2] as usize], camera);
         let visual_midpoint = project(&mid_point, camera);
-        if vec2_to_3(point1.0 - visual_midpoint.0)
-            .cross(vec2_to_3(point2.0 - visual_midpoint.0))
-            .z
-            >= 0.0
-        {
+        if on_the_right(point1.0 - visual_midpoint.0, point2.0 - visual_midpoint.0) {
             new_faces.push(([point1.0, point2.0, point3.0], visual_midpoint.1));
         }
     }
@@ -115,6 +111,90 @@ fn project_planes(
     new_faces.reverse();
 
     new_faces
+}
+
+fn on_the_right(first: Vec2, second: Vec2) -> bool {
+    vec2_to_3(first).cross(vec2_to_3(second)).z >= 0.0
+}
+
+fn max_x(vertici: &[Vec2; 3]) -> u32 {
+    vertici[0]
+        .x
+        .max(vertici[1].x)
+        .max(vertici[2].x)
+        .min(VIRTUAL_WIDTH as f32)
+        .ceil() as u32
+}
+
+fn max_y(vertici: &[Vec2; 3]) -> u32 {
+    vertici[0]
+        .y
+        .max(vertici[1].y)
+        .max(vertici[2].y)
+        .min(VIRTUAL_HEIGHT as f32)
+        .ceil() as u32
+}
+
+fn min_x(vertici: &[Vec2; 3]) -> u32 {
+    vertici[0]
+        .x
+        .min(vertici[1].x)
+        .min(vertici[2].x)
+        .max(0.)
+        .floor() as u32
+}
+
+fn min_y(vertici: &[Vec2; 3]) -> u32 {
+    vertici[0]
+        .y
+        .min(vertici[1].y)
+        .min(vertici[2].y)
+        .max(0.)
+        .floor() as u32
+}
+
+fn draw_planes_from_screenspace(faces: &Vec<([Vec2; 3], f32)>, image: &mut Image) {
+    for face in faces {
+        let vertici = face.0;
+        let depth = face.1 / 10.;
+        let min = (min_x(&vertici), min_y(&vertici));
+        let max = (max_x(&vertici), max_y(&vertici));
+        for x in min.0..max.0 {
+            for y in min.1..max.1 {
+                let pixel = vec2(x as f32, y as f32);
+                if on_the_right(vertici[1] - vertici[0], pixel - vertici[0])
+                    && on_the_right(vertici[2] - vertici[1], pixel - vertici[1])
+                    && on_the_right(vertici[0] - vertici[2], pixel - vertici[2])
+                {
+                    image.set_pixel(
+                        x,
+                        y,
+                        Color {
+                            r: 0.,
+                            g: depth,
+                            b: 0.,
+                            a: 1.,
+                        },
+                    );
+                }
+            }
+        }
+        // if !(vertici[0].x < 0. || vertici[0].x > VIRTUAL_WIDTH as f32) {
+        //     if !(vertici[0].y < 0. || vertici[0].y > VIRTUAL_HEIGHT as f32) {
+        //         image.set_pixel(vertici[0].x as u32, vertici[0].y as u32, BLACK);
+        //     }
+        // }
+        // if !(vertici[1].x < 0. || vertici[1].x > VIRTUAL_WIDTH as f32) {
+        //     if !(vertici[1].y < 0. || vertici[1].y > VIRTUAL_HEIGHT as f32) {
+        //         image.set_pixel(vertici[1].x as u32, vertici[1].y as u32, BLACK);
+        //     }
+        // }
+        // if !(vertici[2].x < 0. || vertici[2].x > VIRTUAL_WIDTH as f32) {
+        //     if !(vertici[2].y < 0. || vertici[2].y > VIRTUAL_HEIGHT as f32) {
+        //         image.set_pixel(vertici[2].x as u32, vertici[2].y as u32, BLACK);
+        //     }
+        // }
+    }
 }
 
 fn draw_planes(points: &Vec<Vec3>, faces: &Vec<[u32; 3]>, camera: &Camera) {
@@ -126,11 +206,7 @@ fn draw_planes(points: &Vec<Vec3>, faces: &Vec<[u32; 3]>, camera: &Camera) {
         let point2 = project(&points[pair[1] as usize], camera);
         let point3 = project(&points[pair[2] as usize], camera);
         let visual_midpoint = project(&mid_point, camera);
-        if vec2_to_3(point1.0 - visual_midpoint.0)
-            .cross(vec2_to_3(point2.0 - visual_midpoint.0))
-            .z
-            >= 0.0
-        {
+        if !on_the_right(point1.0 - visual_midpoint.0, point2.0 - visual_midpoint.0) {
             new_faces.push(([point1.0, point2.0, point3.0], visual_midpoint.1));
         }
     }
@@ -167,8 +243,8 @@ struct Model {
 
 #[macroquad::main("BasicShapes")]
 async fn main() {
-    // set_cursor_grab(true);
-    // show_mouse(false);
+    set_cursor_grab(true);
+    show_mouse(false);
     let mut timer = 0.0;
     let mut image = Image::gen_image_color(
         VIRTUAL_WIDTH.try_into().unwrap(),
@@ -180,7 +256,7 @@ async fn main() {
     let render_target_not_mq = render_target_msaa(VIRTUAL_WIDTH, VIRTUAL_HEIGHT);
     render_target_not_mq.texture.set_filter(FilterMode::Linear);
 
-    let model = tobj::load_obj("PLEASE.obj", &tobj::GPU_LOAD_OPTIONS)
+    let model = tobj::load_obj("basic.obj", &tobj::GPU_LOAD_OPTIONS)
         .unwrap()
         .0;
     let mut camera = Camera {
@@ -216,42 +292,42 @@ async fn main() {
         let dt = get_frame_time();
         instant = Instant::now();
 
-        // let camera_speed = if is_key_down(KeyCode::LeftShift) {
-        //     1000.0
-        // } else {
-        //     400.0
-        // };
-        // let mut velocity = Vec3::ZERO;
-        // velocity.z += is_key_down(KeyCode::W) as i32 as f32;
-        // velocity.z -= is_key_down(KeyCode::S) as i32 as f32;
-        // velocity.x += is_key_down(KeyCode::D) as i32 as f32;
-        // velocity.x -= is_key_down(KeyCode::A) as i32 as f32;
-        // let velocity = velocity.try_normalize();
-        // if let Some(inside) = velocity {
-        //     camera.velocity += vec3(
-        //         inside.x * (-camera.angle_xz).cos() - inside.z * (-camera.angle_xz).sin(),
-        //         inside.y,
-        //         inside.x * (-camera.angle_xz).sin() + inside.z * (-camera.angle_xz).cos(),
-        //     ) * dt
-        //         * camera_speed;
-        // }
-        // camera.angle_xz -= mouse_delta_position().x;
-        // camera.angle_y += mouse_delta_position().y * if USE_ANTIALIASING { -1.0 } else { 1.0 };
-        // camera.angle_y = camera.angle_y.max(-PI / 2.0).min(PI / 2.0);
-        // camera.position += camera.velocity * dt;
-        // camera.velocity.x *= 0.9;
-        // camera.velocity.z *= 0.9;
+        let camera_speed = if is_key_down(KeyCode::LeftShift) {
+            1000.0
+        } else {
+            400.0
+        };
+        let mut velocity = Vec3::ZERO;
+        velocity.z += is_key_down(KeyCode::W) as i32 as f32;
+        velocity.z -= is_key_down(KeyCode::S) as i32 as f32;
+        velocity.x += is_key_down(KeyCode::D) as i32 as f32;
+        velocity.x -= is_key_down(KeyCode::A) as i32 as f32;
+        let velocity = velocity.try_normalize();
+        if let Some(inside) = velocity {
+            camera.velocity += vec3(
+                inside.x * (-camera.angle_xz).cos() - inside.z * (-camera.angle_xz).sin(),
+                inside.y,
+                inside.x * (-camera.angle_xz).sin() + inside.z * (-camera.angle_xz).cos(),
+            ) * dt
+                * camera_speed;
+        }
+        camera.angle_xz -= mouse_delta_position().x;
+        camera.angle_y += mouse_delta_position().y * if USE_ANTIALIASING { -1.0 } else { 1.0 };
+        camera.angle_y = camera.angle_y.max(-PI / 2.0).min(PI / 2.0);
+        camera.position += camera.velocity * dt;
+        camera.velocity.x *= 0.9;
+        camera.velocity.z *= 0.9;
 
-        // if camera.position.y < 0.0 {
-        //     camera.position.y = 0.0;
-        //     camera.velocity.y = 0.0;
-        //     on_ground = true;
-        // }
-        // if on_ground && is_key_pressed(KeyCode::Space) {
-        //     camera.velocity.y = 30.0;
-        //     on_ground = false;
-        // }
-        // camera.velocity.y -= GRAVITY * dt;
+        if camera.position.y < 0.0 {
+            camera.position.y = 0.0;
+            camera.velocity.y = 0.0;
+            on_ground = true;
+        }
+        if on_ground && is_key_pressed(KeyCode::Space) {
+            camera.velocity.y = 30.0;
+            on_ground = false;
+        }
+        camera.velocity.y -= GRAVITY * dt;
 
         // if USE_ANTIALIASING {
         //     set_camera(&Camera2D {
@@ -262,10 +338,10 @@ async fn main() {
 
         clear_background(WHITE);
 
-        for i in &models {
-            // draw_vertices(&points, time);
-            draw_planes(&i.vertices, &i.faces, &camera);
-        }
+        // for i in &models {
+        //     // draw_vertices(&points, time);
+        //     draw_planes(&i.vertices, &i.faces, &camera);
+        // }
 
         //draw_planes(&points, &faces, time);
         // if USE_ANTIALIASING {
@@ -285,25 +361,27 @@ async fn main() {
         //     );
         // }
 
+        image = Image::gen_image_color(VIRTUAL_WIDTH as u16, VIRTUAL_HEIGHT as u16, WHITE);
         for i in &models {
             // draw_vertices(&points, time);
-            draw_planes(&i.vertices, &i.faces, &camera);
+            let faces = project_planes(&i.vertices, &i.faces, &camera);
+            draw_planes_from_screenspace(&faces, &mut image);
         }
 
-        for x in 0..VIRTUAL_WIDTH {
-            for y in 0..VIRTUAL_HEIGHT {
-                image.set_pixel(
-                    x,
-                    y,
-                    Color {
-                        r: x as f32,
-                        g: y as f32,
-                        b: timer / 255.0,
-                        a: 255.0,
-                    },
-                );
-            }
-        }
+        // for x in 0..VIRTUAL_WIDTH {
+        //     for y in 0..VIRTUAL_HEIGHT {
+        //         image.set_pixel(
+        //             x,
+        //             y,
+        //             Color {
+        //                 r: x as f32,
+        //                 g: y as f32,
+        //                 b: timer / 255.0,
+        //                 a: 255.0,
+        //             },
+        //         );
+        //     }
+        // }
 
         texture.update(&image);
         draw_texture_ex(
@@ -321,7 +399,7 @@ async fn main() {
             0.,
             50.,
             22.,
-            WHITE,
+            BLACK,
         );
         draw_fps();
 
