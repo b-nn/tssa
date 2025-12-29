@@ -8,7 +8,7 @@ const GRAVITY: f32 = 80.0;
 const VIRTUAL_WIDTH: u32 = 1920;
 const VIRTUAL_HEIGHT: u32 = 1080;
 
-const USE_ANTIALIASING: bool = false;
+const USE_ANTIALIASING: bool = true;
 
 // fn limit_point(point: Vec2) -> Vec2 {
 //     let mut point = vec2(point.x, point.y);
@@ -142,6 +142,13 @@ struct Model {
 async fn main() {
     set_cursor_grab(true);
     show_mouse(false);
+    let mut timer = 0.0;
+    let mut image = Image::gen_image_color(
+        VIRTUAL_WIDTH.try_into().unwrap(),
+        VIRTUAL_HEIGHT.try_into().unwrap(),
+        WHITE,
+    );
+    let texture = Texture2D::from_image(&image);
     let render_target_not_mq = render_target_msaa(VIRTUAL_WIDTH, VIRTUAL_HEIGHT);
     render_target_not_mq.texture.set_filter(FilterMode::Linear);
 
@@ -179,74 +186,94 @@ async fn main() {
     loop {
         let dt = get_frame_time();
 
-        let camera_speed = if is_key_down(KeyCode::LeftShift) {
-            1000.0
-        } else {
-            400.0
-        };
-        let mut velocity = Vec3::ZERO;
-        velocity.z += is_key_down(KeyCode::W) as i32 as f32;
-        velocity.z -= is_key_down(KeyCode::S) as i32 as f32;
-        velocity.x += is_key_down(KeyCode::D) as i32 as f32;
-        velocity.x -= is_key_down(KeyCode::A) as i32 as f32;
-        let velocity = velocity.try_normalize();
-        if let Some(inside) = velocity {
-            camera.velocity += vec3(
-                inside.x * (-camera.angle_xz).cos() - inside.z * (-camera.angle_xz).sin(),
-                inside.y,
-                inside.x * (-camera.angle_xz).sin() + inside.z * (-camera.angle_xz).cos(),
-            ) * dt
-                * camera_speed;
-        }
-        camera.angle_xz -= mouse_delta_position().x;
-        camera.angle_y += mouse_delta_position().y * if USE_ANTIALIASING { -1.0 } else { 1.0 };
-        camera.angle_y = camera.angle_y.max(-PI / 2.0).min(PI / 2.0);
-        camera.position += camera.velocity * dt;
-        camera.velocity.x *= 0.9;
-        camera.velocity.z *= 0.9;
+        // let camera_speed = if is_key_down(KeyCode::LeftShift) {
+        //     1000.0
+        // } else {
+        //     400.0
+        // };
+        // let mut velocity = Vec3::ZERO;
+        // velocity.z += is_key_down(KeyCode::W) as i32 as f32;
+        // velocity.z -= is_key_down(KeyCode::S) as i32 as f32;
+        // velocity.x += is_key_down(KeyCode::D) as i32 as f32;
+        // velocity.x -= is_key_down(KeyCode::A) as i32 as f32;
+        // let velocity = velocity.try_normalize();
+        // if let Some(inside) = velocity {
+        //     camera.velocity += vec3(
+        //         inside.x * (-camera.angle_xz).cos() - inside.z * (-camera.angle_xz).sin(),
+        //         inside.y,
+        //         inside.x * (-camera.angle_xz).sin() + inside.z * (-camera.angle_xz).cos(),
+        //     ) * dt
+        //         * camera_speed;
+        // }
+        // camera.angle_xz -= mouse_delta_position().x;
+        // camera.angle_y += mouse_delta_position().y * if USE_ANTIALIASING { -1.0 } else { 1.0 };
+        // camera.angle_y = camera.angle_y.max(-PI / 2.0).min(PI / 2.0);
+        // camera.position += camera.velocity * dt;
+        // camera.velocity.x *= 0.9;
+        // camera.velocity.z *= 0.9;
 
-        if camera.position.y < 0.0 {
-            camera.position.y = 0.0;
-            camera.velocity.y = 0.0;
-            on_ground = true;
-        }
-        if on_ground && is_key_pressed(KeyCode::Space) {
-            camera.velocity.y = 30.0;
-            on_ground = false;
-        }
-        camera.velocity.y -= GRAVITY * dt;
+        // if camera.position.y < 0.0 {
+        //     camera.position.y = 0.0;
+        //     camera.velocity.y = 0.0;
+        //     on_ground = true;
+        // }
+        // if on_ground && is_key_pressed(KeyCode::Space) {
+        //     camera.velocity.y = 30.0;
+        //     on_ground = false;
+        // }
+        // camera.velocity.y -= GRAVITY * dt;
 
-        if USE_ANTIALIASING {
-            set_camera(&Camera2D {
-                render_target: Some(render_target_not_mq.clone()),
-                ..Default::default()
-            });
-        }
+        // if USE_ANTIALIASING {
+        //     set_camera(&Camera2D {
+        //         render_target: Some(render_target_not_mq.clone()),
+        //         ..Default::default()
+        //     });
+        // }
 
         clear_background(WHITE);
 
-        for i in &models {
-            // draw_vertices(&points, time);
-            draw_planes(&i.vertices, &i.faces, &camera);
-        }
+        // for i in &models {
+        //     // draw_vertices(&points, time);
+        //     draw_planes(&i.vertices, &i.faces, &camera);
+        // }
 
         //draw_planes(&points, &faces, time);
-        if USE_ANTIALIASING {
-            set_default_camera();
+        // if USE_ANTIALIASING {
+        //     set_default_camera();
 
-            clear_background(WHITE);
+        //     clear_background(WHITE);
 
-            draw_texture_ex(
-                &render_target_not_mq.texture,
-                0.,
-                0.,
-                WHITE,
-                DrawTextureParams {
-                    dest_size: Some(vec2(screen_width(), screen_height())),
-                    ..Default::default()
-                },
-            );
+        //     draw_texture_ex(
+        //         &render_target_not_mq.texture,
+        //         0.,
+        //         0.,
+        //         WHITE,
+        //         DrawTextureParams {
+        //             dest_size: Some(vec2(screen_width(), screen_height())),
+        //             ..Default::default()
+        //         },
+        //     );
+        // }
+
+        for x in 0..VIRTUAL_WIDTH {
+            for y in 0..VIRTUAL_HEIGHT {
+                image.set_pixel(
+                    x,
+                    y,
+                    Color {
+                        r: x as f32 / 255.0,
+                        g: y as f32 / 255.0,
+                        b: timer / 255.0,
+                        a: 255.0,
+                    },
+                );
+            }
         }
+
+        texture.update(&image);
+        draw_texture(&texture, 0., 0., WHITE);
+
+        timer += dt;
 
         next_frame().await
     }
