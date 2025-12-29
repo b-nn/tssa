@@ -1,12 +1,12 @@
 // see https://www.youtube.com/watch?v=qjWkNZ0SXfo
 
-use std::{f32::consts::PI, vec};
+use std::{f32::consts::PI, time::Instant, vec};
 
 use macroquad::prelude::*;
 
 const GRAVITY: f32 = 80.0;
-const VIRTUAL_WIDTH: u32 = 1920;
-const VIRTUAL_HEIGHT: u32 = 1080;
+const VIRTUAL_WIDTH: u32 = 1920 / 8;
+const VIRTUAL_HEIGHT: u32 = 1080 / 8;
 
 const USE_ANTIALIASING: bool = true;
 
@@ -90,6 +90,33 @@ fn vec2_to_3(vec: Vec2) -> Vec3 {
     vec3(vec.x, vec.y, 0.0)
 }
 
+fn project_planes(
+    points: &Vec<Vec3>,
+    faces: &Vec<[u32; 3]>,
+    camera: &Camera,
+) -> Vec<([Vec2; 3], f32)> {
+    let mut new_faces: Vec<([Vec2; 3], f32)> = vec![];
+    for pair in faces {
+        let mid_point =
+            (points[pair[0] as usize] + points[pair[1] as usize] + points[pair[2] as usize]) / 3.0;
+        let point1 = project(&points[pair[0] as usize], camera);
+        let point2 = project(&points[pair[1] as usize], camera);
+        let point3 = project(&points[pair[2] as usize], camera);
+        let visual_midpoint = project(&mid_point, camera);
+        if vec2_to_3(point1.0 - visual_midpoint.0)
+            .cross(vec2_to_3(point2.0 - visual_midpoint.0))
+            .z
+            >= 0.0
+        {
+            new_faces.push(([point1.0, point2.0, point3.0], visual_midpoint.1));
+        }
+    }
+    new_faces.sort_by(|first, second| first.1.total_cmp(&second.1));
+    new_faces.reverse();
+
+    new_faces
+}
+
 fn draw_planes(points: &Vec<Vec3>, faces: &Vec<[u32; 3]>, camera: &Camera) {
     let mut new_faces: Vec<([Vec2; 3], f32)> = vec![];
     for pair in faces {
@@ -140,8 +167,8 @@ struct Model {
 
 #[macroquad::main("BasicShapes")]
 async fn main() {
-    set_cursor_grab(true);
-    show_mouse(false);
+    // set_cursor_grab(true);
+    // show_mouse(false);
     let mut timer = 0.0;
     let mut image = Image::gen_image_color(
         VIRTUAL_WIDTH.try_into().unwrap(),
@@ -149,6 +176,7 @@ async fn main() {
         WHITE,
     );
     let texture = Texture2D::from_image(&image);
+    texture.set_filter(FilterMode::Nearest);
     let render_target_not_mq = render_target_msaa(VIRTUAL_WIDTH, VIRTUAL_HEIGHT);
     render_target_not_mq.texture.set_filter(FilterMode::Linear);
 
@@ -183,8 +211,10 @@ async fn main() {
         })
         .collect::<Vec<_>>();
     let mut on_ground = true;
+    let mut instant = Instant::now();
     loop {
         let dt = get_frame_time();
+        instant = Instant::now();
 
         // let camera_speed = if is_key_down(KeyCode::LeftShift) {
         //     1000.0
@@ -232,10 +262,10 @@ async fn main() {
 
         clear_background(WHITE);
 
-        // for i in &models {
-        //     // draw_vertices(&points, time);
-        //     draw_planes(&i.vertices, &i.faces, &camera);
-        // }
+        for i in &models {
+            // draw_vertices(&points, time);
+            draw_planes(&i.vertices, &i.faces, &camera);
+        }
 
         //draw_planes(&points, &faces, time);
         // if USE_ANTIALIASING {
@@ -255,14 +285,19 @@ async fn main() {
         //     );
         // }
 
+        for i in &models {
+            // draw_vertices(&points, time);
+            draw_planes(&i.vertices, &i.faces, &camera);
+        }
+
         for x in 0..VIRTUAL_WIDTH {
             for y in 0..VIRTUAL_HEIGHT {
                 image.set_pixel(
                     x,
                     y,
                     Color {
-                        r: x as f32 / 255.0,
-                        g: y as f32 / 255.0,
+                        r: x as f32,
+                        g: y as f32,
                         b: timer / 255.0,
                         a: 255.0,
                     },
@@ -271,7 +306,24 @@ async fn main() {
         }
 
         texture.update(&image);
-        draw_texture(&texture, 0., 0., WHITE);
+        draw_texture_ex(
+            &texture,
+            0.,
+            0.,
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(vec2(screen_width(), screen_height())),
+                ..Default::default()
+            },
+        );
+        draw_text(
+            &format!("{}", instant.elapsed().as_micros() as f64 / 1000.),
+            0.,
+            50.,
+            22.,
+            WHITE,
+        );
+        draw_fps();
 
         timer += dt;
 
