@@ -2,11 +2,12 @@
 
 use std::{f32::consts::PI, time::Instant, vec};
 
-use macroquad::prelude::*;
+use macroquad::{prelude::*, rand::rand};
 
 const GRAVITY: f32 = 80.0;
 const VIRTUAL_WIDTH: u32 = 1920 / 4;
 const VIRTUAL_HEIGHT: u32 = 1080 / 4;
+const SENSITIVITY: f32 = 0.5;
 
 const USE_ANTIALIASING: bool = false;
 
@@ -35,7 +36,7 @@ fn array_to_point(arr: &[f32]) -> Vec3 {
     }
 }
 
-fn project(point: &Vec3, camera: &Camera) -> (Vec2, f32) {
+fn project(point: &Vec3, camera: &Camera) -> Option<Vec3> {
     global_to_screen(rotate(
         move_point(*point, -camera.position),
         camera.angle_xz,
@@ -43,18 +44,25 @@ fn project(point: &Vec3, camera: &Camera) -> (Vec2, f32) {
     ))
 }
 
-fn global_to_screen(point: Vec3) -> (Vec2, f32) {
-    if !USE_ANTIALIASING {
+fn global_to_screen(point: Vec3) -> Option<Vec3> {
+    if point.z < 0.001 {
+        return None;
+    }
+    Some(if !USE_ANTIALIASING {
         let z = point.z.max(0.01);
         let x = ((point.x / z + 1.0) / 2.0) * VIRTUAL_WIDTH as f32;
         let y = ((point.y / z - 1.0) / -2.0) * VIRTUAL_HEIGHT as f32;
-        (Vec2 { x: x, y: y }, point.length())
+        Vec3 {
+            x: x,
+            y: y,
+            z: point.length(),
+        }
     } else {
         let z = point.z.max(0.01);
         let x = point.x / z;
         let y = point.y / z;
-        (Vec2 { x: x, y: y }, point.length())
-    }
+        Vec3 { x: x, y: y, z: z }
+    })
 }
 
 fn rotate(point: Vec3, angle_xz: f32, angle_y: f32) -> Vec3 {
@@ -82,7 +90,9 @@ fn draw_vertices(points: &Vec<&[f32]>, camera: &Camera) {
     for point in points {
         let point = &array_to_point(point);
         let temp = project(point, camera);
-        draw_circle(temp.0.x, temp.0.y, 4.0, BLUE);
+        if let Some(point) = temp {
+            draw_circle(point.x, point.y, 4.0, BLUE);
+        }
     }
 }
 
@@ -90,12 +100,8 @@ fn vec2_to_3(vec: Vec2) -> Vec3 {
     vec3(vec.x, vec.y, 0.0)
 }
 
-fn project_planes(
-    points: &Vec<Vec3>,
-    faces: &Vec<[u32; 3]>,
-    camera: &Camera,
-) -> Vec<([Vec2; 3], f32)> {
-    let mut new_faces: Vec<([Vec2; 3], f32)> = vec![];
+fn project_planes(points: &Vec<Vec3>, faces: &Vec<[u32; 3]>, camera: &Camera) -> Vec<[Vec3; 3]> {
+    let mut new_faces: Vec<[Vec3; 3]> = vec![];
     for pair in faces {
         let mid_point =
             (points[pair[0] as usize] + points[pair[1] as usize] + points[pair[2] as usize]) / 3.0;
@@ -103,14 +109,30 @@ fn project_planes(
         let point2 = project(&points[pair[1] as usize], camera);
         let point3 = project(&points[pair[2] as usize], camera);
         let visual_midpoint = project(&mid_point, camera);
-        if on_the_right(point1.0 - visual_midpoint.0, point2.0 - visual_midpoint.0) {
-            new_faces.push(([point1.0, point2.0, point3.0], visual_midpoint.1));
+        if let (Some(p1), Some(p2), Some(p3), Some(visual_midp)) =
+            (point1, point2, point3, visual_midpoint)
+        {
+            if on_the_right(p1.xy() - visual_midp.xy(), p2.xy() - visual_midp.xy()) {
+                new_faces.push([p1, p2, p3]);
+            }
         }
     }
-    new_faces.sort_by(|first, second| first.1.total_cmp(&second.1));
-    new_faces.reverse();
+    new_faces.sort_by(|first, second| {
+        let avg1 = first[0].z + first[1].z + first[2].z;
+        let avg2 = second[0].z + second[1].z + second[2].z;
+        avg1.total_cmp(&avg2)
+    });
+    // new_faces.reverse();
 
     new_faces
+}
+
+fn area_triangle(first: Vec2, second: Vec2) -> f32 {
+    vec2_to_3(first).cross(vec2_to_3(second)).z.abs() / 2.0
+}
+
+fn on_the_right_nudge(first: Vec2, second: Vec2) -> bool {
+    vec2_to_3(first).cross(vec2_to_3(second)).z >= -0.1
 }
 
 fn on_the_right(first: Vec2, second: Vec2) -> bool {
@@ -153,29 +175,38 @@ fn min_y(vertici: &[Vec2; 3]) -> u32 {
         .floor() as u32
 }
 
-fn draw_planes_from_screenspace(faces: &Vec<([Vec2; 3], f32)>, image: &mut Image) {
+fn draw_planes_from_screenspace(
+    faces: &Vec<[Vec3; 3]>,
+    image: &mut [[u8; 4]],
+    depth_buffer: &mut [f32; (VIRTUAL_HEIGHT * VIRTUAL_WIDTH) as usize],
+) {
     for face in faces {
-        let vertici = face.0;
-        let depth = face.1 / 10.;
+        let vertici = face.map(|x| x.xy());
+        let depth = face.map(|x| x.z);
+        let min_depth = depth[0].min(depth[1]).min(depth[2]);
         let min = (min_x(&vertici), min_y(&vertici));
         let max = (max_x(&vertici), max_y(&vertici));
         for x in min.0..max.0 {
             for y in min.1..max.1 {
+                if depth_buffer[(x + VIRTUAL_WIDTH * y) as usize] < min_depth {
+                    continue;
+                }
                 let pixel = vec2(x as f32, y as f32);
-                if on_the_right(vertici[1] - vertici[0], pixel - vertici[0])
-                    && on_the_right(vertici[2] - vertici[1], pixel - vertici[1])
-                    && on_the_right(vertici[0] - vertici[2], pixel - vertici[2])
+                let total_area = area_triangle(vertici[1] - vertici[0], vertici[2] - vertici[0]);
+                let weight2 =
+                    area_triangle(vertici[1] - vertici[0], pixel - vertici[0]) / total_area;
+                let weight1 =
+                    area_triangle(vertici[2] - vertici[0], pixel - vertici[0]) / total_area;
+                let weight0 =
+                    area_triangle(vertici[2] - vertici[1], pixel - vertici[1]) / total_area;
+                if on_the_right_nudge(vertici[1] - vertici[0], pixel - vertici[0])
+                    && on_the_right_nudge(vertici[2] - vertici[1], pixel - vertici[1])
+                    && on_the_right_nudge(vertici[0] - vertici[2], pixel - vertici[2])
                 {
-                    image.set_pixel(
-                        x,
-                        y,
-                        Color {
-                            r: 0.,
-                            g: depth,
-                            b: 0.,
-                            a: 1.,
-                        },
-                    );
+                    let t = depth[0] * weight0 + depth[1] * weight1 + depth[2] * weight2;
+                    depth_buffer[(x + VIRTUAL_WIDTH * y) as usize] = t;
+                    image[(x + VIRTUAL_WIDTH * y) as usize] =
+                        [0, (t * 50.).min(255.).max(0.) as u8, 0, 255];
                 }
             }
         }
@@ -197,37 +228,42 @@ fn draw_planes_from_screenspace(faces: &Vec<([Vec2; 3], f32)>, image: &mut Image
     }
 }
 
-fn draw_planes(points: &Vec<Vec3>, faces: &Vec<[u32; 3]>, camera: &Camera) {
-    let mut new_faces: Vec<([Vec2; 3], f32)> = vec![];
-    for pair in faces {
-        let mid_point =
-            (points[pair[0] as usize] + points[pair[1] as usize] + points[pair[2] as usize]) / 3.0;
-        let point1 = project(&points[pair[0] as usize], camera);
-        let point2 = project(&points[pair[1] as usize], camera);
-        let point3 = project(&points[pair[2] as usize], camera);
-        let visual_midpoint = project(&mid_point, camera);
-        if !on_the_right(point1.0 - visual_midpoint.0, point2.0 - visual_midpoint.0) {
-            new_faces.push(([point1.0, point2.0, point3.0], visual_midpoint.1));
-        }
-    }
-    new_faces.sort_by(|first, second| first.1.total_cmp(&second.1));
-    new_faces.reverse();
-
-    for face in &new_faces {
-        draw_triangle_lines(
-            face.0[0],
-            face.0[1],
-            face.0[2],
-            if USE_ANTIALIASING {
-                (-face.1 * 9.0 + 0.01).max(0.001)
-            } else {
-                (-face.1 / 3.0 + 5.0).max(1.0)
-            },
-            BLUE,
-        );
-        draw_triangle(face.0[0], face.0[1], face.0[2], GREEN);
-    }
-}
+// fn draw_planes(points: &Vec<Vec3>, faces: &Vec<[u32; 3]>, camera: &Camera) {
+//     let mut new_faces: Vec<([Vec2; 3], f32)> = vec![];
+//     for pair in faces {
+//         let mid_point =
+//             (points[pair[0] as usize] + points[pair[1] as usize] + points[pair[2] as usize]) / 3.0;
+//         let point1 = project(&points[pair[0] as usize], camera);
+//         let point2 = project(&points[pair[1] as usize], camera);
+//         let point3 = project(&points[pair[2] as usize], camera);
+//         let visual_midpoint = project(&mid_point, camera);
+//
+//         if let (Some(p1), Some(p2), Some(p3), Some(visual_midp)) =
+//             (point1, point2, point3, visual_midpoint)
+//         {
+//             if on_the_right(p1.0 - visual_midp.0, p2.0 - visual_midp.0) {
+//                 new_faces.push(([p1.0, p2.0, p3.0], visual_midp.1));
+//             }
+//         }
+//     }
+//     new_faces.sort_by(|first, second| first.1.total_cmp(&second.1));
+//     new_faces.reverse();
+//
+//     for face in &new_faces {
+//         draw_triangle_lines(
+//             face.0[0],
+//             face.0[1],
+//             face.0[2],
+//             if USE_ANTIALIASING {
+//                 (-face.1 * 9.0 + 0.01).max(0.001)
+//             } else {
+//                 (-face.1 / 3.0 + 5.0).max(1.0)
+//             },
+//             BLUE,
+//         );
+//         draw_triangle(face.0[0], face.0[1], face.0[2], GREEN);
+//     }
+// }
 
 struct Camera {
     position: Vec3,
@@ -251,6 +287,7 @@ async fn main() {
         VIRTUAL_HEIGHT.try_into().unwrap(),
         WHITE,
     );
+    let mut depth_buffer = [100.0; (VIRTUAL_WIDTH * VIRTUAL_HEIGHT) as usize];
     let texture = Texture2D::from_image(&image);
     texture.set_filter(FilterMode::Nearest);
     let render_target_not_mq = render_target_msaa(VIRTUAL_WIDTH, VIRTUAL_HEIGHT);
@@ -293,9 +330,9 @@ async fn main() {
         instant = Instant::now();
 
         let camera_speed = if is_key_down(KeyCode::LeftShift) {
-            1000.0
-        } else {
             400.0
+        } else {
+            200.0
         };
         let mut velocity = Vec3::ZERO;
         velocity.z += is_key_down(KeyCode::W) as i32 as f32;
@@ -311,8 +348,9 @@ async fn main() {
             ) * dt
                 * camera_speed;
         }
-        camera.angle_xz -= mouse_delta_position().x;
-        camera.angle_y += mouse_delta_position().y * if USE_ANTIALIASING { -1.0 } else { 1.0 };
+        camera.angle_xz -= mouse_delta_position().x * SENSITIVITY;
+        camera.angle_y +=
+            mouse_delta_position().y * if USE_ANTIALIASING { -1.0 } else { 1.0 } * SENSITIVITY;
         camera.angle_y = camera.angle_y.max(-PI / 2.0).min(PI / 2.0);
         camera.position += camera.velocity * dt;
         camera.velocity.x *= 0.9;
@@ -362,10 +400,12 @@ async fn main() {
         // }
 
         image = Image::gen_image_color(VIRTUAL_WIDTH as u16, VIRTUAL_HEIGHT as u16, WHITE);
+
+        let mut depth_buffer = [100.0; (VIRTUAL_WIDTH * VIRTUAL_HEIGHT) as usize];
         for i in &models {
             // draw_vertices(&points, time);
             let faces = project_planes(&i.vertices, &i.faces, &camera);
-            draw_planes_from_screenspace(&faces, &mut image);
+            draw_planes_from_screenspace(&faces, image.get_image_data_mut(), &mut depth_buffer);
         }
 
         // for x in 0..VIRTUAL_WIDTH {
