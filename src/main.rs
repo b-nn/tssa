@@ -81,12 +81,12 @@ async fn main() {
 
         clear_background(WHITE);
 
-        image = Image::gen_image_color(VIRTUAL_WIDTH as u16, VIRTUAL_HEIGHT as u16, GREEN);
-
+        image = Image::gen_image_color(VIRTUAL_WIDTH as u16, VIRTUAL_HEIGHT as u16, BLACK);
         depth_buffer = [100.0; VIRTUAL_WIDTH * VIRTUAL_HEIGHT];
         for i in &models {
             let faces = project_planes(&i.vertices, &i.faces, &camera);
             draw_planes(&faces, image.get_image_data_mut(), &mut depth_buffer);
+            // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
             draw_vertices(
                 &i.vertices,
                 &camera,
@@ -113,7 +113,7 @@ async fn main() {
             0.,
             50.,
             22.,
-            BLACK,
+            WHITE,
         );
         draw_fps();
 

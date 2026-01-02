@@ -2,7 +2,7 @@ use macroquad::prelude::*;
 
 pub const VIRTUAL_WIDTH: usize = 1920 / 4;
 pub const VIRTUAL_HEIGHT: usize = 1080 / 4;
-const DISABLE_BACKFACE_CULLING: bool = true;
+const DISABLE_BACKFACE_CULLING: bool = false;
 
 fn project(point: &Vec3, camera: &Camera) -> Option<Vec3> {
     global_to_screen(rotate(
@@ -89,6 +89,23 @@ fn min_y(vertici: &[Vec2; 3]) -> usize {
         .floor() as usize
 }
 
+fn vec2_to_index(vector: Vec2) -> Option<usize> {
+    if vector.x < 0. || vector.y < 0. {
+        return None;
+    }
+    if vector.x >= VIRTUAL_WIDTH as f32 || vector.y >= VIRTUAL_HEIGHT as f32 {
+        return None;
+    }
+    let index = vector.x.round() as usize + vector.y.round() as usize * VIRTUAL_WIDTH;
+    if index >= VIRTUAL_WIDTH * VIRTUAL_HEIGHT {
+        return None;
+    }
+    if index < 000000 {
+        println!("{}", index);
+    }
+    Some(index)
+}
+
 pub fn draw_planes(
     faces: &Vec<[Vec3; 3]>,
     image: &mut [[u8; 4]],
@@ -107,27 +124,33 @@ pub fn draw_planes(
                 }
                 let pixel = vec2(x as f32, y as f32);
                 let total_area =
-                    signed_area_triangle(vertici[1] - vertici[0], vertici[2] - vertici[0]).abs();
-                let weight2 =
-                    signed_area_triangle(vertici[1] - vertici[0], pixel - vertici[0]) / total_area;
-                let weight1 =
-                    signed_area_triangle(vertici[0] - vertici[2], pixel - vertici[0]) / total_area;
-                let weight0 =
-                    signed_area_triangle(vertici[2] - vertici[1], pixel - vertici[1]) / total_area;
-                let true_depth = 1.
-                    / (1. / depth[0] * weight0.abs()
-                        + 1. / depth[1] * weight1.abs()
-                        + 1. / depth[2] * weight2.abs());
-                if depth_buffer[(x + VIRTUAL_WIDTH * y) as usize] < true_depth {
+                    signed_area_triangle(vertici[1] - vertici[0], vertici[2] - vertici[0]);
+                let weight2 = signed_area_triangle(vertici[1] - vertici[0], pixel - vertici[0]);
+                if weight2.signum() != total_area.signum() {
                     continue;
                 }
-
-                if weight0.signum() == weight1.signum() && weight1.signum() == weight2.signum() {
-                    depth_buffer[(x + VIRTUAL_WIDTH * y) as usize] = true_depth;
-                    image[(x + VIRTUAL_WIDTH * y) as usize] = [
-                        (true_depth * 55.) as u8,
-                        (true_depth * 55.) as u8,
-                        (true_depth * 55.) as u8,
+                let weight1 = signed_area_triangle(vertici[0] - vertici[2], pixel - vertici[0]);
+                if weight1.signum() != total_area.signum() {
+                    continue;
+                }
+                let weight0 = signed_area_triangle(vertici[2] - vertici[1], pixel - vertici[1]);
+                if weight0.signum() != total_area.signum() {
+                    continue;
+                }
+                let true_depth = 1.
+                    / (1. / depth[0] * (weight0 / total_area)
+                        + 1. / depth[1] * (weight1 / total_area)
+                        + 1. / depth[2] * (weight2 / total_area));
+                if let Some(index) = vec2_to_index(vec2(x as f32, y as f32)) {
+                    if depth_buffer[index] < true_depth {
+                        continue;
+                    }
+                    depth_buffer[index] = true_depth;
+                    let copy = image[index];
+                    image[index] = [
+                        copy[0] + 25 as u8,
+                        copy[1] + 25 as u8,
+                        copy[2] + 25 as u8,
                         255,
                     ];
                 }
@@ -173,25 +196,63 @@ pub fn draw_vertices(
     for point in points {
         let temp = project(point, camera);
         if let Some(point) = temp {
-            if point.x as usize >= VIRTUAL_WIDTH || point.x as usize <= 1 {
-                continue;
-            };
-            if point.y as usize >= VIRTUAL_HEIGHT || point.y as usize <= 1 {
-                continue;
-            };
-            let array_position =
-                point.round().x as usize + point.y.round() as usize * VIRTUAL_WIDTH;
-            if array_position < VIRTUAL_WIDTH + 1
-                || array_position >= VIRTUAL_WIDTH * VIRTUAL_HEIGHT
-            {
-                continue;
+            if let (Some(array_position), Some(array_position2)) = (
+                vec2_to_index(point.xy()),
+                vec2_to_index(point.xy() - vec2(1., 1.)),
+            ) {
+                if depth_buffer[array_position] >= point.z - 0.1 {
+                    image[array_position] = [0, 0, 255, 255];
+                    image[array_position - 1] = [0, 0, 255, 255];
+                    image[array_position2 + 1] = [0, 0, 255, 255];
+                    image[array_position2] = [0, 0, 255, 255];
+                }
             }
-            if depth_buffer[array_position] >= point.z - 0.1 {
-                image[array_position] = [0, 0, 255, 255];
-                image[array_position - 1] = [0, 0, 255, 255];
-                image[array_position - VIRTUAL_WIDTH] = [0, 0, 255, 255];
-                image[array_position - VIRTUAL_WIDTH - 1] = [0, 0, 255, 255];
+        }
+    }
+}
+
+pub fn draw_plane_outlines(
+    faces: &Vec<[Vec3; 3]>,
+    depth_buffer: &mut [f32; VIRTUAL_HEIGHT * VIRTUAL_WIDTH],
+    image: &mut [[u8; 4]],
+) {
+    for face in faces {
+        let vertici = face.map(|x| x.xy());
+        let depth = face.map(|x| x.z);
+        let min_depth = depth[0].min(depth[1]).min(depth[2]);
+        let min = (min_x(&vertici), min_y(&vertici));
+        let max = (max_x(&vertici), max_y(&vertici));
+        let mut valid_triangle = true;
+        for index in 0..3 {
+            let vertex = vertici[index];
+            let depth = depth[index];
+            if let Some(x) = vec2_to_index(vertex) {
+                if depth_buffer[x] <= depth - 0.10 {
+                    valid_triangle = false;
+                }
             }
+        }
+        if !valid_triangle {
+            continue;
+        }
+        draw_line_software(depth_buffer, image, vertici[0], vertici[1]);
+        draw_line_software(depth_buffer, image, vertici[2], vertici[1]);
+        draw_line_software(depth_buffer, image, vertici[2], vertici[0]);
+    }
+}
+
+// I added software to the end because macroquad already had a draw_line() function
+fn draw_line_software(
+    depth_buffer: &mut [f32; VIRTUAL_HEIGHT * VIRTUAL_WIDTH],
+    image: &mut [[u8; 4]],
+    point1: Vec2,
+    point2: Vec2,
+) {
+    let direction = point2 - point1;
+    for t in (0..=1000).map(|x| x as f32 / 1000.) {
+        let position = point1 + direction * t;
+        if let Some(index) = vec2_to_index(position) {
+            image[index] = [0, 0, 0, 255];
         }
     }
 }
