@@ -1,3 +1,4 @@
+use crate::models::{self, Model};
 use macroquad::prelude::*;
 
 pub const VIRTUAL_WIDTH: usize = 1920 / 4;
@@ -100,9 +101,6 @@ fn vec2_to_index(vector: Vec2) -> Option<usize> {
     if index >= VIRTUAL_WIDTH * VIRTUAL_HEIGHT {
         return None;
     }
-    if index < 000000 {
-        println!("{}", index);
-    }
     Some(index)
 }
 
@@ -159,16 +157,26 @@ pub fn draw_planes(
     }
 }
 
-pub fn project_planes(
-    points: &Vec<Vec3>,
-    faces: &Vec<[u32; 3]>,
-    camera: &Camera,
-) -> Vec<[Vec3; 3]> {
+pub fn project_planes(model: &Model, camera: &Camera) -> Vec<[Vec3; 3]> {
     let mut new_faces: Vec<[Vec3; 3]> = vec![];
-    for pair in faces {
-        let point1 = project(&points[pair[0] as usize], camera);
-        let point2 = project(&points[pair[1] as usize], camera);
-        let point3 = project(&points[pair[2] as usize], camera);
+    let camera_direction = rotate(Vec3::Z, camera.angle_xz, camera.angle_y);
+    let mut points = Vec::with_capacity(model.vertices.len());
+    if model.vertices.len() == 0 {
+        return vec![];
+    }
+    for i in 0..model.vertices.len() {
+        points.push(project(&model.vertices[i], camera));
+    }
+    for pair in &model.faces {
+        // let average_normal = model.normals[pair[0] as usize]
+        //     + model.normals[pair[1] as usize]
+        //     + model.normals[pair[2] as usize];
+        // if average_normal.dot(camera_direction) < 0. {
+        //     continue;
+        // }
+        let point1 = points[pair[0] as usize];
+        let point2 = points[pair[1] as usize];
+        let point3 = points[pair[2] as usize];
         if let (Some(p1), Some(p2), Some(p3)) = (point1, point2, point3) {
             if signed_area_triangle((p3 - p1).xy(), (p2 - p1).xy()) <= 0.
                 || DISABLE_BACKFACE_CULLING
@@ -219,9 +227,6 @@ pub fn draw_plane_outlines(
     for face in faces {
         let vertici = face.map(|x| x.xy());
         let depth = face.map(|x| x.z);
-        let min_depth = depth[0].min(depth[1]).min(depth[2]);
-        let min = (min_x(&vertici), min_y(&vertici));
-        let max = (max_x(&vertici), max_y(&vertici));
         let mut valid_triangle = true;
         for index in 0..3 {
             let vertex = vertici[index];

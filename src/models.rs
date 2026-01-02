@@ -4,7 +4,7 @@ use macroquad::prelude::*;
 pub struct Model {
     pub vertices: Vec<Vec3>,
     pub faces: Vec<[u32; 3]>,
-    pub _normals: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
     pub _normal_indices: Vec<[u32; 3]>,
 }
 
@@ -42,7 +42,7 @@ pub fn load_model_obj(file_name: &str) -> Vec<Model> {
             Model {
                 vertices: points,
                 faces: faces,
-                _normals: normals,
+                normals: normals,
                 _normal_indices: normal_indices,
             }
         })

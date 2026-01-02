@@ -65,7 +65,25 @@ async fn main() {
     let texture = Texture2D::from_image(&image);
     texture.set_filter(FilterMode::Nearest);
 
-    let models = load_model_obj("PLEASE");
+    let mut models = load_model_obj("PLEASE");
+    let mut new_model = Model {
+        vertices: vec![],
+        normals: vec![],
+        faces: vec![],
+        _normal_indices: vec![],
+    };
+    for model in &mut models {
+        let length = new_model.vertices.len();
+        new_model.faces.append(
+            &mut model
+                .faces
+                .iter()
+                .map(|x| x.map(|y| y + length as u32))
+                .collect::<Vec<_>>(),
+        );
+        new_model.normals.append(&mut model.normals);
+        new_model.vertices.append(&mut model.vertices);
+    }
 
     let mut camera = Camera {
         position: Vec3::ZERO,
@@ -83,17 +101,27 @@ async fn main() {
 
         image = Image::gen_image_color(VIRTUAL_WIDTH as u16, VIRTUAL_HEIGHT as u16, BLACK);
         depth_buffer = [100.0; VIRTUAL_WIDTH * VIRTUAL_HEIGHT];
-        for i in &models {
-            let faces = project_planes(&i.vertices, &i.faces, &camera);
-            draw_planes(&faces, image.get_image_data_mut(), &mut depth_buffer);
-            // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
-            draw_vertices(
-                &i.vertices,
-                &camera,
-                image.get_image_data_mut(),
-                &mut depth_buffer,
-            );
-        }
+        // for i in &models {
+        //     let faces = project_planes(i, &camera);
+        //     draw_planes(&faces, image.get_image_data_mut(), &mut depth_buffer);
+        //     // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
+        //     draw_vertices(
+        //         &i.vertices,
+        //         &camera,
+        //         image.get_image_data_mut(),
+        //         &mut depth_buffer,
+        //     );
+        // }
+
+        let faces = project_planes(&new_model, &camera);
+        draw_planes(&faces, image.get_image_data_mut(), &mut depth_buffer);
+        // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
+        draw_vertices(
+            &new_model.vertices,
+            &camera,
+            image.get_image_data_mut(),
+            &mut depth_buffer,
+        );
 
         handle_camera(&mut camera, dt, &mut on_ground);
 
