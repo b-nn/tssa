@@ -6,9 +6,20 @@ pub struct Model {
     pub faces: Vec<[u32; 3]>,
     pub normals: Vec<Vec3>,
     pub _normal_indices: Vec<[u32; 3]>,
+    pub texture: Option<Image>,
+    pub texture_coordinates: Vec<Vec2>,
 }
 
-pub fn load_model_obj(file_name: &str) -> Vec<Model> {
+pub struct Triangle {
+    pub vertices: [Vec3; 3],
+    pub _normals: [Vec3; 3],
+    pub texture_coordinates: [Vec2; 3],
+}
+
+pub async fn load_model_obj(file_name: &str) -> Vec<Model> {
+    let temp = load_texture(&format!("{}.png", file_name)).await;
+    println!("{:?}", temp);
+    let texture = temp.ok();
     let file = tobj::load_obj(format!("{}.obj", file_name), &tobj::GPU_LOAD_OPTIONS)
         .unwrap()
         .0;
@@ -39,13 +50,26 @@ pub fn load_model_obj(file_name: &str) -> Vec<Model> {
                 .chunks(3)
                 .map(|x| [x[0], x[1], x[2]])
                 .collect::<Vec<_>>();
+            let text_coordinates = x
+                .mesh
+                .texcoords
+                .chunks(2)
+                .map(|x| vec2(x[0], x[1]))
+                .collect::<Vec<_>>();
+
             Model {
                 vertices: points,
                 faces: faces,
                 normals: normals,
                 _normal_indices: normal_indices,
+                texture: match &texture {
+                    Some(x) => Some(x.get_texture_data()),
+                    None => None,
+                },
+                texture_coordinates: text_coordinates,
             }
         })
         .collect::<Vec<_>>();
+
     return models;
 }

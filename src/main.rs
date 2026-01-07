@@ -40,15 +40,22 @@ fn handle_camera(camera: &mut Camera, dt: f32, on_ground: &mut bool) {
     camera.velocity.x *= 0.9;
     camera.velocity.z *= 0.9;
 
-    if camera.position.y < 0.0 {
-        camera.position.y = 0.0;
-        camera.velocity.y = 0.0;
-        *on_ground = true;
+    if is_key_down(KeyCode::Space) {
+        camera.position.y += 10. * dt;
     }
-    if is_key_pressed(KeyCode::Space) && *on_ground {
-        camera.velocity.y = 30.;
+    if is_key_down(KeyCode::LeftControl) {
+        camera.position.y -= 10. * dt;
     }
-    camera.velocity.y -= GRAVITY * dt;
+
+    // if camera.position.y < 0.0 {
+    //     camera.position.y = 0.0;
+    //     camera.velocity.y = 0.0;
+    //     *on_ground = true;
+    // }
+    // if is_key_pressed(KeyCode::Space) && *on_ground {
+    //     camera.velocity.y = 30.;
+    // }
+    // camera.velocity.y -= GRAVITY * dt;
 }
 
 #[macroquad::main("BasicShapes")]
@@ -64,26 +71,28 @@ async fn main() {
     let mut depth_buffer;
     let texture = Texture2D::from_image(&image);
     texture.set_filter(FilterMode::Nearest);
+    let file_names = ["PLEASE", "basic", "crown"];
+    let mut model_index = 0;
 
-    let mut models = load_model_obj("PLEASE");
-    let mut new_model = Model {
-        vertices: vec![],
-        normals: vec![],
-        faces: vec![],
-        _normal_indices: vec![],
-    };
-    for model in &mut models {
-        let length = new_model.vertices.len();
-        new_model.faces.append(
-            &mut model
-                .faces
-                .iter()
-                .map(|x| x.map(|y| y + length as u32))
-                .collect::<Vec<_>>(),
-        );
-        new_model.normals.append(&mut model.normals);
-        new_model.vertices.append(&mut model.vertices);
-    }
+    let mut models = load_model_obj(file_names[model_index]).await;
+    // let mut new_model = Model {
+    //     vertices: vec![],
+    //     normals: vec![],
+    //     faces: vec![],
+    //     _normal_indices: vec![],
+    // };
+    // for model in &mut models {
+    //     let length = new_model.vertices.len();
+    //     new_model.faces.append(
+    //         &mut model
+    //             .faces
+    //             .iter()
+    //             .map(|x| x.map(|y| y + length as u32))
+    //             .collect::<Vec<_>>(),
+    //     );
+    //     new_model.normals.append(&mut model.normals);
+    //     new_model.vertices.append(&mut model.vertices);
+    // }
 
     let mut camera = Camera {
         position: Vec3::ZERO,
@@ -101,29 +110,37 @@ async fn main() {
 
         image = Image::gen_image_color(VIRTUAL_WIDTH as u16, VIRTUAL_HEIGHT as u16, BLACK);
         depth_buffer = [100.0; VIRTUAL_WIDTH * VIRTUAL_HEIGHT];
-        // for i in &models {
-        //     let faces = project_planes(i, &camera);
-        //     draw_planes(&faces, image.get_image_data_mut(), &mut depth_buffer);
-        //     // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
-        //     draw_vertices(
-        //         &i.vertices,
-        //         &camera,
-        //         image.get_image_data_mut(),
-        //         &mut depth_buffer,
-        //     );
-        // }
-
-        let faces = project_planes(&new_model, &camera);
-        draw_planes(&faces, image.get_image_data_mut(), &mut depth_buffer);
-        // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
-        draw_vertices(
-            &new_model.vertices,
-            &camera,
-            image.get_image_data_mut(),
-            &mut depth_buffer,
-        );
+        for i in &models {
+            let faces = project_planes(i, &camera);
+            draw_planes(
+                &faces,
+                image.get_image_data_mut(),
+                &mut depth_buffer,
+                &i.texture,
+            );
+            // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
+            draw_vertices(
+                &i.vertices,
+                &camera,
+                image.get_image_data_mut(),
+                &mut depth_buffer,
+            );
+        }
 
         handle_camera(&mut camera, dt, &mut on_ground);
+
+        if is_key_pressed(KeyCode::E) {
+            model_index += 1;
+            model_index %= file_names.len();
+            println!("{}", model_index);
+            models = load_model_obj(file_names[model_index]).await;
+        }
+        if is_key_pressed(KeyCode::Q) {
+            model_index -= 1;
+            model_index %= file_names.len();
+            println!("{}", model_index);
+            models = load_model_obj(file_names[model_index]).await;
+        }
 
         texture.update(&image);
         draw_texture_ex(
@@ -136,6 +153,7 @@ async fn main() {
                 ..Default::default()
             },
         );
+
         draw_text(
             &format!("{}", instant.elapsed().as_micros() as f64 / 1000.),
             0.,

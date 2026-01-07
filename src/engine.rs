@@ -1,9 +1,9 @@
-use crate::models::{self, Model};
+use crate::models::{self, Model, Triangle};
 use macroquad::prelude::*;
 
 pub const VIRTUAL_WIDTH: usize = 1920 / 4;
 pub const VIRTUAL_HEIGHT: usize = 1080 / 4;
-const DISABLE_BACKFACE_CULLING: bool = false;
+const DISABLE_BACKFACE_CULLING: bool = true;
 
 fn project(point: &Vec3, camera: &Camera) -> Option<Vec3> {
     global_to_screen(rotate(
@@ -104,14 +104,36 @@ fn vec2_to_index(vector: Vec2) -> Option<usize> {
     Some(index)
 }
 
+fn get_color(
+    texture: &[[u8; 4]],
+    mut coordinates: Vec2,
+    width: usize,
+    height: usize,
+) -> Option<[u8; 4]> {
+    if coordinates.x < 0. || coordinates.y < 0. {
+        coordinates.x += 1.;
+        coordinates.y += 1.;
+    }
+    coordinates.x %= 1.;
+    coordinates.y %= 1.;
+    let index =
+        (coordinates.x * width as f32) as usize + (coordinates.y * height as f32) as usize * width;
+    if index >= width * height {
+        return None;
+    }
+    Some(texture[index])
+    // return Some(vec4(0., 0., 0., 1.));
+}
+
 pub fn draw_planes(
-    faces: &Vec<[Vec3; 3]>,
+    faces: &Vec<Triangle>,
     image: &mut [[u8; 4]],
     depth_buffer: &mut [f32; (VIRTUAL_HEIGHT * VIRTUAL_WIDTH) as usize],
+    texture: &Option<Image>,
 ) {
     for face in faces {
-        let vertici = face.map(|x| x.xy());
-        let depth = face.map(|x| x.z);
+        let vertici = face.vertices.map(|x| x.xy());
+        let depth = face.vertices.map(|x| x.z);
         let min_depth = depth[0].min(depth[1]).min(depth[2]);
         let min = (min_x(&vertici), min_y(&vertici));
         let max = (max_x(&vertici), max_y(&vertici));
@@ -121,73 +143,92 @@ pub fn draw_planes(
                     continue;
                 }
                 let pixel = vec2(x as f32, y as f32);
-                let total_area =
-                    signed_area_triangle(vertici[1] - vertici[0], vertici[2] - vertici[0]);
                 let weight2 = signed_area_triangle(vertici[1] - vertici[0], pixel - vertici[0]);
-                if weight2.signum() != total_area.signum() {
-                    continue;
-                }
                 let weight1 = signed_area_triangle(vertici[0] - vertici[2], pixel - vertici[0]);
-                if weight1.signum() != total_area.signum() {
+                if weight1.signum() != weight2.signum() {
                     continue;
                 }
                 let weight0 = signed_area_triangle(vertici[2] - vertici[1], pixel - vertici[1]);
-                if weight0.signum() != total_area.signum() {
+                if weight0.signum() != weight1.signum() {
                     continue;
                 }
+                let total_area = weight1 + weight0 + weight2;
                 let true_depth = 1.
                     / (1. / depth[0] * (weight0 / total_area)
                         + 1. / depth[1] * (weight1 / total_area)
                         + 1. / depth[2] * (weight2 / total_area));
+
                 if let Some(index) = vec2_to_index(vec2(x as f32, y as f32)) {
                     if depth_buffer[index] < true_depth {
                         continue;
                     }
+
                     depth_buffer[index] = true_depth;
-                    let copy = image[index];
-                    image[index] = [
-                        copy[0] + 25 as u8,
-                        copy[1] + 25 as u8,
-                        copy[2] + 25 as u8,
-                        255,
-                    ];
+                    match texture {
+                        Some(texture) => {
+                            let coordinate = (face.texture_coordinates[0] * weight0
+                                + face.texture_coordinates[1] * weight1
+                                + face.texture_coordinates[2] * weight2)
+                                / total_area;
+                            let color = match get_color(
+                                texture.get_image_data(),
+                                coordinate,
+                                texture.width(),
+                                texture.height(),
+                            ) {
+                                None => [0, 255, 255, 255],
+                                Some(x) => x,
+                            };
+                            image[index] = [color[0], color[1], color[2], 255];
+                        }
+                        None => {
+                            image[index] = [0, 255, 0, 255];
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-pub fn project_planes(model: &Model, camera: &Camera) -> Vec<[Vec3; 3]> {
-    let mut new_faces: Vec<[Vec3; 3]> = vec![];
-    let camera_direction = rotate(Vec3::Z, camera.angle_xz, camera.angle_y);
-    let mut points = Vec::with_capacity(model.vertices.len());
+pub fn project_planes(model: &Model, camera: &Camera) -> Vec<Triangle> {
+    let mut new_faces: Vec<Triangle> = vec![];
+    let points = model
+        .vertices
+        .iter()
+        .map(|x| project(x, camera))
+        .collect::<Vec<_>>();
     if model.vertices.len() == 0 {
         return vec![];
     }
-    for i in 0..model.vertices.len() {
-        points.push(project(&model.vertices[i], camera));
-    }
-    for pair in &model.faces {
-        // let average_normal = model.normals[pair[0] as usize]
-        //     + model.normals[pair[1] as usize]
-        //     + model.normals[pair[2] as usize];
-        // if average_normal.dot(camera_direction) < 0. {
-        //     continue;
-        // }
-        let point1 = points[pair[0] as usize];
-        let point2 = points[pair[1] as usize];
-        let point3 = points[pair[2] as usize];
+    for face in &model.faces {
+        let point1 = points[face[0] as usize];
+        let point2 = points[face[1] as usize];
+        let point3 = points[face[2] as usize];
         if let (Some(p1), Some(p2), Some(p3)) = (point1, point2, point3) {
             if signed_area_triangle((p3 - p1).xy(), (p2 - p1).xy()) <= 0.
                 || DISABLE_BACKFACE_CULLING
             {
-                new_faces.push([p1, p2, p3]);
+                let triangle = Triangle {
+                    vertices: [p1, p2, p3],
+                    _normals: [
+                        model.normals[face[0] as usize],
+                        model.normals[face[1] as usize],
+                        model.normals[face[2] as usize],
+                    ],
+                    texture_coordinates: [
+                        model.texture_coordinates[face[0] as usize],
+                        model.texture_coordinates[face[1] as usize],
+                        model.texture_coordinates[face[2] as usize],
+                    ],
+                };
+                new_faces.push(triangle);
             }
         }
     }
     new_faces.sort_by(|first, second| {
-        let avg1 = first[0].z + first[1].z + first[2].z;
-        let avg2 = second[0].z + second[1].z + second[2].z;
+        let avg1 = first.vertices[0].z + first.vertices[1].z + first.vertices[2].z;
+        let avg2 = second.vertices[0].z + second.vertices[1].z + second.vertices[2].z;
         avg1.total_cmp(&avg2)
     });
     // new_faces.reverse();
