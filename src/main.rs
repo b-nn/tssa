@@ -27,15 +27,15 @@ fn handle_camera(camera: &mut Camera, dt: f32, on_ground: &mut bool) {
     let velocity = velocity.try_normalize();
     if let Some(inside) = velocity {
         camera.velocity += vec3(
-            inside.x * (-camera.angle_xz).cos() - inside.z * (-camera.angle_xz).sin(),
+            inside.x * (-camera.angle.yaw).cos() - inside.z * (-camera.angle.yaw).sin(),
             inside.y,
-            inside.x * (-camera.angle_xz).sin() + inside.z * (-camera.angle_xz).cos(),
+            inside.x * (-camera.angle.yaw).sin() + inside.z * (-camera.angle.yaw).cos(),
         ) * dt
             * camera_speed;
     }
-    camera.angle_xz -= mouse_delta_position().x * SENSITIVITY;
-    camera.angle_y += mouse_delta_position().y * SENSITIVITY;
-    camera.angle_y = camera.angle_y.max(-PI / 2.0).min(PI / 2.0);
+    camera.angle.yaw -= mouse_delta_position().x * SENSITIVITY;
+    camera.angle.pitch += mouse_delta_position().y * SENSITIVITY;
+    camera.angle.pitch = camera.angle.pitch.max(-PI / 2.0).min(PI / 2.0);
     camera.position += camera.velocity * dt;
     camera.velocity.x *= 0.9;
     camera.velocity.z *= 0.9;
@@ -97,8 +97,7 @@ async fn main() {
     let mut camera = Camera {
         position: Vec3::ZERO,
         velocity: Vec3::ZERO,
-        angle_xz: 0.0,
-        angle_y: 0.0,
+        angle: Rotation::default(),
     };
     let mut on_ground = true;
     let mut instant;
@@ -119,12 +118,13 @@ async fn main() {
                 &i.texture,
             );
             // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
-            draw_vertices(
-                &i.vertices,
-                &camera,
-                image.get_image_data_mut(),
-                &mut depth_buffer,
-            );
+            draw_vertices(&i, &camera, image.get_image_data_mut(), &mut depth_buffer);
+        }
+
+        for j in &mut models {
+            j.angle.roll += dt;
+            j.angle.yaw += dt / 2.;
+            j.angle.pitch += dt / 4.;
         }
 
         handle_camera(&mut camera, dt, &mut on_ground);

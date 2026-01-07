@@ -1,3 +1,4 @@
+use crate::Rotation;
 use macroquad::prelude::*;
 
 #[derive(Debug)]
@@ -8,6 +9,7 @@ pub struct Model {
     pub _normal_indices: Vec<[u32; 3]>,
     pub texture: Option<Image>,
     pub texture_coordinates: Vec<Vec2>,
+    pub angle: Rotation,
 }
 
 pub struct Triangle {
@@ -67,6 +69,7 @@ pub async fn load_model_obj(file_name: &str) -> Vec<Model> {
                     None => None,
                 },
                 texture_coordinates: text_coordinates,
+                angle: Rotation::default(),
             }
         })
         .collect::<Vec<_>>();

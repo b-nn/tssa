@@ -5,11 +5,10 @@ pub const VIRTUAL_WIDTH: usize = 1920 / 4;
 pub const VIRTUAL_HEIGHT: usize = 1080 / 4;
 const DISABLE_BACKFACE_CULLING: bool = true;
 
-fn project(point: &Vec3, camera: &Camera) -> Option<Vec3> {
+fn project(point: &Vec3, camera: &Camera, local_angle: &Rotation) -> Option<Vec3> {
     global_to_screen(rotate(
-        move_point(*point, -camera.position),
-        camera.angle_xz,
-        camera.angle_y,
+        move_point(rotate(*point, local_angle), -camera.position),
+        &camera.angle,
     ))
 }
 
@@ -23,16 +22,21 @@ fn global_to_screen(point: Vec3) -> Option<Vec3> {
     Some(Vec3 { x: x, y: y, z: z })
 }
 
-fn rotate(point: Vec3, angle_xz: f32, angle_y: f32) -> Vec3 {
+fn rotate(point: Vec3, rotation: &Rotation) -> Vec3 {
     let temp = Vec3 {
-        x: point.x * angle_xz.cos() - point.z * angle_xz.sin(),
+        x: point.x * rotation.roll.cos() - point.y * rotation.roll.sin(),
+        y: point.x * rotation.roll.sin() + point.y * rotation.roll.cos(),
+        z: point.z,
+    };
+    let temp = Vec3 {
+        x: point.x * rotation.yaw.cos() - point.z * rotation.yaw.sin(),
         y: point.y,
-        z: point.x * angle_xz.sin() + point.z * angle_xz.cos(),
+        z: point.x * rotation.yaw.sin() + point.z * rotation.yaw.cos(),
     };
     Vec3 {
         x: temp.x,
-        y: temp.y * angle_y.cos() - temp.z * angle_y.sin(),
-        z: temp.y * angle_y.sin() + temp.z * angle_y.cos(),
+        y: temp.y * rotation.pitch.cos() - temp.z * rotation.pitch.sin(),
+        z: temp.y * rotation.pitch.sin() + temp.z * rotation.pitch.cos(),
     }
 }
 
@@ -196,7 +200,7 @@ pub fn project_planes(model: &Model, camera: &Camera) -> Vec<Triangle> {
     let points = model
         .vertices
         .iter()
-        .map(|x| project(x, camera))
+        .map(|x| project(x, camera, &model.angle))
         .collect::<Vec<_>>();
     if model.vertices.len() == 0 {
         return vec![];
@@ -237,24 +241,25 @@ pub fn project_planes(model: &Model, camera: &Camera) -> Vec<Triangle> {
 }
 
 pub fn draw_vertices(
-    points: &Vec<Vec3>,
+    model: &Model,
     camera: &Camera,
     image: &mut [[u8; 4]],
     depth_buffer: &mut [f32; VIRTUAL_HEIGHT * VIRTUAL_WIDTH],
 ) {
-    for point in points {
-        let temp = project(point, camera);
-        if let Some(point) = temp {
-            if let (Some(array_position), Some(array_position2)) = (
-                vec2_to_index(point.xy()),
-                vec2_to_index(point.xy() - vec2(1., 1.)),
-            ) {
-                if depth_buffer[array_position] >= point.z - 0.1 {
-                    image[array_position] = [0, 0, 255, 255];
-                    image[array_position - 1] = [0, 0, 255, 255];
-                    image[array_position2 + 1] = [0, 0, 255, 255];
-                    image[array_position2] = [0, 0, 255, 255];
-                }
+    let projected_points = model
+        .vertices
+        .iter()
+        .filter_map(|x| project(x, camera, &model.angle));
+    for point in projected_points {
+        if let (Some(array_position), Some(array_position2)) = (
+            vec2_to_index(point.xy()),
+            vec2_to_index(point.xy() - vec2(1., 1.)),
+        ) {
+            if depth_buffer[array_position] >= point.z - 0.1 {
+                image[array_position] = [0, 0, 255, 255];
+                image[array_position - 1] = [0, 0, 255, 255];
+                image[array_position2 + 1] = [0, 0, 255, 255];
+                image[array_position2] = [0, 0, 255, 255];
             }
         }
     }
@@ -306,6 +311,31 @@ fn draw_line_software(
 pub struct Camera {
     pub position: Vec3,
     pub velocity: Vec3,
-    pub angle_xz: f32,
-    pub angle_y: f32,
+    pub angle: Rotation,
+}
+
+pub struct Rotation {
+    pub roll: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl std::fmt::Debug for Rotation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Rotation")
+            .field("roll", &self.roll)
+            .field("yaw", &self.yaw)
+            .field("pitch", &self.pitch)
+            .finish()
+    }
+}
+
+impl Default for Rotation {
+    fn default() -> Self {
+        Self {
+            roll: 0.,
+            yaw: 0.,
+            pitch: 0.,
+        }
+    }
 }
