@@ -117,7 +117,7 @@ async fn main() {
                 &mut depth_buffer,
                 &i.texture,
             );
-            draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
+            // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
             // draw_vertices(&i, &camera, image.get_image_data_mut(), &mut depth_buffer);
         }
 

@@ -12,7 +12,7 @@ pub struct Model {
     pub angle: Rotation,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Triangle {
     pub vertices: [Vec3; 3],
     pub _normals: [Vec3; 3],

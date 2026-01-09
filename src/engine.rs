@@ -3,8 +3,28 @@ use macroquad::prelude::*;
 
 pub const VIRTUAL_WIDTH: usize = 1920 / 4;
 pub const VIRTUAL_HEIGHT: usize = 1080 / 4;
-const DISABLE_BACKFACE_CULLING: bool = true;
+const DISABLE_BACKFACE_CULLING: bool = false;
 const NEAR_PLANE: f32 = 0.001;
+
+trait Lerp<T> {
+    fn lerp_in_place(&mut self, point: T, t: f32);
+}
+
+impl Lerp<Vec2> for Vec2 {
+    fn lerp_in_place(&mut self, point: Vec2, t: f32) {
+        *self = *self * (1. - t) + point * t;
+    }
+}
+
+impl Lerp<Vec3> for Vec3 {
+    fn lerp_in_place(&mut self, point: Vec3, t: f32) {
+        *self = *self * (1. - t) + point * t;
+    }
+}
+
+pub fn lerp_vec2(point1: Vec2, point2: Vec2, t: f32) -> Vec2 {
+    point1 * (1. - t) + point2 * t
+}
 
 pub fn lerp(point1: Vec3, point2: Vec3, t: f32) -> Vec3 {
     point1 * (1. - t) + point2 * t
@@ -172,6 +192,8 @@ pub fn draw_planes(
 
                     depth_buffer[index] = true_depth;
                     match texture {
+                        // WARNING: THE WEIGHTS MUST BE DIVIDED BY THE TOTAL_AREA AFTER BEING
+                        // USED!!!!!! OTHERWISE THEY WILL SCALE BASED ON THE VISUAL AREA!!!!!
                         Some(texture) => {
                             let coordinate = (face.texture_coordinates[0] * weight0
                                 + face.texture_coordinates[1] * weight1
@@ -186,10 +208,20 @@ pub fn draw_planes(
                                 None => [0, 255, 255, 255],
                                 Some(x) => x,
                             };
+
                             image[index] = [color[0], color[1], color[2], 255];
                         }
                         None => {
-                            image[index] = [0, 255, 0, 255];
+                            let hmm = (face._normals[0] * weight0
+                                + face._normals[1] * weight1
+                                + face._normals[2] * weight2)
+                                / total_area;
+                            image[index] = [
+                                (hmm.x * 122. + 122.) as u8,
+                                (hmm.y * 122. + 122.) as u8,
+                                (hmm.z * 122. + 122.) as u8,
+                                255,
+                            ];
                         }
                     }
                 }
@@ -209,7 +241,43 @@ fn clip_and_project(list: &mut Vec<Triangle>, mut candidate: Triangle) {
     ) {
         (true, true, true) => (),
         (false, false, false) => list.push(candidate),
-        (false, false, true) | (false, true, false) | (true, false, false) => {}
+        (false, false, true) | (false, true, false) | (true, false, false) => {
+            while candidate.vertices[0].z > NEAR_PLANE {
+                candidate.rotate();
+            }
+            let t = candidate.vertices;
+            assert!(t[0].z != t[1].z && t[0].z != t[2].z);
+            let weight1_to_0 = (NEAR_PLANE - t[1].z) / (t[0].z - t[1].z);
+            let weight2_to_0 = (NEAR_PLANE - t[2].z) / (t[0].z - t[2].z);
+            let vertices = candidate.vertices;
+            let texture = candidate.texture_coordinates;
+            let normals = candidate._normals;
+
+            candidate.vertices[1].lerp_in_place(t[0], weight1_to_0);
+            candidate.vertices[2].lerp_in_place(t[0], weight2_to_0);
+            let anchor = candidate._normals[0];
+            candidate._normals[1].lerp_in_place(anchor, weight1_to_0);
+            candidate._normals[2].lerp_in_place(anchor, weight2_to_0);
+            let anchor = candidate.texture_coordinates[0];
+            candidate.texture_coordinates[1].lerp_in_place(anchor, weight1_to_0);
+            candidate.texture_coordinates[2].lerp_in_place(anchor, weight2_to_0);
+            let new1 = Triangle {
+                vertices: [vertices[1], vertices[2], candidate.vertices[2]],
+                _normals: [normals[1], normals[2], candidate._normals[2]],
+                texture_coordinates: [texture[1], texture[2], candidate.texture_coordinates[2]],
+            };
+            let new2 = Triangle {
+                vertices: [vertices[1], candidate.vertices[2], candidate.vertices[1]],
+                _normals: [normals[1], candidate._normals[2], candidate._normals[1]],
+                texture_coordinates: [
+                    texture[1],
+                    candidate.texture_coordinates[2],
+                    candidate.texture_coordinates[2],
+                ],
+            };
+            list.push(new1);
+            list.push(new2);
+        }
         (false, true, true) | (true, true, false) | (true, false, true) => {
             while candidate.vertices[0].z < NEAR_PLANE {
                 candidate.rotate();
@@ -219,10 +287,14 @@ fn clip_and_project(list: &mut Vec<Triangle>, mut candidate: Triangle) {
             let weight1_to_0 = (NEAR_PLANE - t[1].z) / (t[0].z - t[1].z);
             let weight2_to_0 = (NEAR_PLANE - t[2].z) / (t[0].z - t[2].z);
 
-            candidate.vertices[1] =
-                candidate.vertices[1] * (1. - weight1_to_0) + candidate.vertices[0] * weight1_to_0;
-            candidate.vertices[2] =
-                candidate.vertices[2] * (1. - weight2_to_0) + candidate.vertices[0] * weight2_to_0;
+            candidate.vertices[1].lerp_in_place(t[0], weight1_to_0);
+            candidate.vertices[2].lerp_in_place(t[0], weight2_to_0);
+            let anchor = candidate._normals[0];
+            candidate._normals[1].lerp_in_place(anchor, weight1_to_0);
+            candidate._normals[2].lerp_in_place(anchor, weight2_to_0);
+            let anchor = candidate.texture_coordinates[0];
+            candidate.texture_coordinates[1].lerp_in_place(anchor, weight1_to_0);
+            candidate.texture_coordinates[2].lerp_in_place(anchor, weight2_to_0);
             list.push(candidate);
             // when weight = 0 then it's at t[1]
         }
