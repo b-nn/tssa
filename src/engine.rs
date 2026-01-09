@@ -4,22 +4,25 @@ use macroquad::prelude::*;
 pub const VIRTUAL_WIDTH: usize = 1920 / 4;
 pub const VIRTUAL_HEIGHT: usize = 1080 / 4;
 const DISABLE_BACKFACE_CULLING: bool = true;
+const NEAR_PLANE: f32 = 0.001;
 
-fn project(point: &Vec3, camera: &Camera, local_angle: &Rotation) -> Option<Vec3> {
-    global_to_screen(rotate(
-        move_point(rotate(*point, local_angle), -camera.position),
-        &camera.angle,
-    ))
+pub fn lerp(point1: Vec3, point2: Vec3, t: f32) -> Vec3 {
+    point1 * (1. - t) + point2 * t
 }
 
-fn global_to_screen(point: Vec3) -> Option<Vec3> {
-    if point.z < 0.001 {
-        return None;
-    }
-    let z = point.z.max(0.01);
+fn transform(point: &Vec3, camera: &Camera, local_angle: &Rotation) -> Vec3 {
+    rotate(
+        move_point(rotate(*point, local_angle), -camera.position),
+        &camera.angle,
+    )
+}
+
+fn global_to_screen(point: Vec3) -> Vec3 {
+    assert!(point.z >= NEAR_PLANE - 0.0005);
+    let z = point.z;
     let x = ((point.x / z + 1.0) / 2.0) * VIRTUAL_WIDTH as f32;
     let y = ((point.y / z - 1.0) / -2.0) * VIRTUAL_HEIGHT as f32;
-    Some(Vec3 { x: x, y: y, z: z })
+    Vec3 { x: x, y: y, z: z }
 }
 
 fn rotate(point: Vec3, rotation: &Rotation) -> Vec3 {
@@ -195,12 +198,43 @@ pub fn draw_planes(
     }
 }
 
+// clips triangles to the near plane, must be fed a list to append the new triangles created by the
+// clipping process (clipping may require a triangle to be split into 2)
+fn clip_and_project(list: &mut Vec<Triangle>, mut candidate: Triangle) {
+    let t = candidate.vertices;
+    match (
+        t[0].z < NEAR_PLANE,
+        t[1].z < NEAR_PLANE,
+        t[2].z < NEAR_PLANE,
+    ) {
+        (true, true, true) => (),
+        (false, false, false) => list.push(candidate),
+        (false, false, true) | (false, true, false) | (true, false, false) => {}
+        (false, true, true) | (true, true, false) | (true, false, true) => {
+            while candidate.vertices[0].z < NEAR_PLANE {
+                candidate.rotate();
+            }
+            let t = candidate.vertices;
+            assert!(t[0].z != t[1].z && t[0].z != t[2].z);
+            let weight1_to_0 = (NEAR_PLANE - t[1].z) / (t[0].z - t[1].z);
+            let weight2_to_0 = (NEAR_PLANE - t[2].z) / (t[0].z - t[2].z);
+
+            candidate.vertices[1] =
+                candidate.vertices[1] * (1. - weight1_to_0) + candidate.vertices[0] * weight1_to_0;
+            candidate.vertices[2] =
+                candidate.vertices[2] * (1. - weight2_to_0) + candidate.vertices[0] * weight2_to_0;
+            list.push(candidate);
+            // when weight = 0 then it's at t[1]
+        }
+    }
+}
+
 pub fn project_planes(model: &Model, camera: &Camera) -> Vec<Triangle> {
     let mut new_faces: Vec<Triangle> = vec![];
     let points = model
         .vertices
         .iter()
-        .map(|x| project(x, camera, &model.angle))
+        .map(|x| transform(x, camera, &model.angle))
         .collect::<Vec<_>>();
     if model.vertices.len() == 0 {
         return vec![];
@@ -209,12 +243,13 @@ pub fn project_planes(model: &Model, camera: &Camera) -> Vec<Triangle> {
         let point1 = points[face[0] as usize];
         let point2 = points[face[1] as usize];
         let point3 = points[face[2] as usize];
-        if let (Some(p1), Some(p2), Some(p3)) = (point1, point2, point3) {
-            if signed_area_triangle((p3 - p1).xy(), (p2 - p1).xy()) <= 0.
-                || DISABLE_BACKFACE_CULLING
-            {
-                let triangle = Triangle {
-                    vertices: [p1, p2, p3],
+        if signed_area_triangle((point3 - point1).xy(), (point2 - point1).xy()) <= 0.
+            || DISABLE_BACKFACE_CULLING
+        {
+            clip_and_project(
+                &mut new_faces,
+                Triangle {
+                    vertices: [point1, point2, point3],
                     _normals: [
                         model.normals[face[0] as usize],
                         model.normals[face[1] as usize],
@@ -225,10 +260,12 @@ pub fn project_planes(model: &Model, camera: &Camera) -> Vec<Triangle> {
                         model.texture_coordinates[face[1] as usize],
                         model.texture_coordinates[face[2] as usize],
                     ],
-                };
-                new_faces.push(triangle);
-            }
+                },
+            );
         }
+    }
+    for tri in &mut new_faces {
+        tri.vertices = tri.vertices.map(|x| global_to_screen(x));
     }
     new_faces.sort_by(|first, second| {
         let avg1 = first.vertices[0].z + first.vertices[1].z + first.vertices[2].z;
@@ -240,39 +277,39 @@ pub fn project_planes(model: &Model, camera: &Camera) -> Vec<Triangle> {
     new_faces
 }
 
-pub fn draw_vertices(
-    model: &Model,
-    camera: &Camera,
-    image: &mut [[u8; 4]],
-    depth_buffer: &mut [f32; VIRTUAL_HEIGHT * VIRTUAL_WIDTH],
-) {
-    let projected_points = model
-        .vertices
-        .iter()
-        .filter_map(|x| project(x, camera, &model.angle));
-    for point in projected_points {
-        if let (Some(array_position), Some(array_position2)) = (
-            vec2_to_index(point.xy()),
-            vec2_to_index(point.xy() - vec2(1., 1.)),
-        ) {
-            if depth_buffer[array_position] >= point.z - 0.1 {
-                image[array_position] = [0, 0, 255, 255];
-                image[array_position - 1] = [0, 0, 255, 255];
-                image[array_position2 + 1] = [0, 0, 255, 255];
-                image[array_position2] = [0, 0, 255, 255];
-            }
-        }
-    }
-}
+// pub fn draw_vertices(
+//     model: &Model,
+//     camera: &Camera,
+//     image: &mut [[u8; 4]],
+//     depth_buffer: &mut [f32; VIRTUAL_HEIGHT * VIRTUAL_WIDTH],
+// ) {
+//     let projected_points = model
+//         .vertices
+//         .iter()
+//         .filter_map(|x| global_to_screen(transform(x, camera, &model.angle)));
+//     for point in projected_points {
+//         if let (Some(array_position), Some(array_position2)) = (
+//             vec2_to_index(point.xy()),
+//             vec2_to_index(point.xy() - vec2(1., 1.)),
+//         ) {
+//             if depth_buffer[array_position] >= point.z - 0.1 {
+//                 image[array_position] = [0, 0, 255, 255];
+//                 image[array_position - 1] = [0, 0, 255, 255];
+//                 image[array_position2 + 1] = [0, 0, 255, 255];
+//                 image[array_position2] = [0, 0, 255, 255];
+//             }
+//         }
+//     }
+// }
 
 pub fn draw_plane_outlines(
-    faces: &Vec<[Vec3; 3]>,
+    faces: &Vec<Triangle>,
     depth_buffer: &mut [f32; VIRTUAL_HEIGHT * VIRTUAL_WIDTH],
     image: &mut [[u8; 4]],
 ) {
     for face in faces {
-        let vertici = face.map(|x| x.xy());
-        let depth = face.map(|x| x.z);
+        let vertici = face.vertices.map(|x| x.xy());
+        let depth = face.vertices.map(|x| x.z);
         let mut valid_triangle = true;
         for index in 0..3 {
             let vertex = vertici[index];

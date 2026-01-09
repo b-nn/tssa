@@ -12,10 +12,30 @@ pub struct Model {
     pub angle: Rotation,
 }
 
+#[derive(Debug)]
 pub struct Triangle {
     pub vertices: [Vec3; 3],
     pub _normals: [Vec3; 3],
     pub texture_coordinates: [Vec2; 3],
+}
+
+impl Triangle {
+    pub fn rotate(&mut self) {
+        let temp = (
+            self.vertices[0],
+            self._normals[0],
+            self.texture_coordinates[0],
+        );
+        self.vertices[0] = self.vertices[1];
+        self._normals[0] = self._normals[1];
+        self.texture_coordinates[0] = self.texture_coordinates[1];
+        self.vertices[1] = self.vertices[2];
+        self._normals[1] = self._normals[2];
+        self.texture_coordinates[1] = self.texture_coordinates[2];
+        self.vertices[2] = temp.0;
+        self._normals[2] = temp.1;
+        self.texture_coordinates[2] = temp.2;
+    }
 }
 
 pub async fn load_model_obj(file_name: &str) -> Vec<Model> {

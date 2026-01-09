@@ -71,7 +71,7 @@ async fn main() {
     let mut depth_buffer;
     let texture = Texture2D::from_image(&image);
     texture.set_filter(FilterMode::Nearest);
-    let file_names = ["PLEASE", "basic", "crown"];
+    let file_names = ["PLEASE", "basic", "crown", "hallways"];
     let mut model_index = 0;
 
     let mut models = load_model_obj(file_names[model_index]).await;
@@ -117,15 +117,15 @@ async fn main() {
                 &mut depth_buffer,
                 &i.texture,
             );
-            // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
-            draw_vertices(&i, &camera, image.get_image_data_mut(), &mut depth_buffer);
+            draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
+            // draw_vertices(&i, &camera, image.get_image_data_mut(), &mut depth_buffer);
         }
 
-        for j in &mut models {
-            j.angle.roll += dt;
-            j.angle.yaw += dt / 2.;
-            j.angle.pitch += dt / 4.;
-        }
+        // for j in &mut models {
+        //     j.angle.roll += dt;
+        //     j.angle.yaw += dt / 2.;
+        //     j.angle.pitch += dt / 4.;
+        // }
 
         handle_camera(&mut camera, dt, &mut on_ground);
 
