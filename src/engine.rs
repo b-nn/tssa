@@ -6,7 +6,7 @@ use std::ops::Neg;
 // can't put too much memory on the stack apparently
 pub const VIRTUAL_WIDTH: usize = 1920 / 4;
 pub const VIRTUAL_HEIGHT: usize = 1080 / 4;
-const DISABLE_BACKFACE_CULLING: bool = false;
+const DISABLE_BACKFACE_CULLING: bool = true;
 const NEAR_PLANE: f32 = 0.001;
 
 pub struct Camera {
@@ -90,7 +90,9 @@ pub fn transform(point: &Vec3, camera: &Camera, local_angle: &Rotation) -> Vec3 
 }
 
 pub fn camera_to_screen(point: Vec3) -> Vec3 {
-    assert!(point.z >= NEAR_PLANE - 0.0005);
+    if point.z < NEAR_PLANE - 0.0005 {
+        return Vec3::ZERO;
+    };
     let z = point.z;
     let x = ((point.x / z + 1.0) / 2.0) * VIRTUAL_WIDTH as f32;
     let y = ((point.y / z - 1.0) / -2.0) * VIRTUAL_HEIGHT as f32;
@@ -579,13 +581,30 @@ fn moller_trumbore_intersection(origin: Vec3, direction: Vec3, triangle: Triangl
 pub fn draw_billboard(
     position: Vec3,
     size: Vec2,
-    texture: &Image,
+    texture: &Option<Image>,
     camera: &Camera,
     image: &mut [[u8; 4]],
     depth_buffer: &mut [f32; VIRTUAL_HEIGHT * VIRTUAL_WIDTH],
 ) {
-    let position_in_camera_space = transform(&position, camera, &Rotation::default());
-    if let Some(x) = vec2_to_index(position_in_camera_space.xy()) {
-        image[x] = [255, 255, 255, 255];
-    }
+    let mut position_in_camera_space = transform(&position, camera, &Rotation::default());
+    position_in_camera_space.x -= size.x / 2.;
+    position_in_camera_space.y += size.y / 2.;
+    let top_left = camera_to_screen(position_in_camera_space.clone());
+    position_in_camera_space.x += size.x;
+    let top_right = camera_to_screen(position_in_camera_space.clone());
+    position_in_camera_space.y -= size.y;
+    let bottom_right = camera_to_screen(position_in_camera_space.clone());
+    position_in_camera_space.x -= size.x;
+    let bottom_left = camera_to_screen(position_in_camera_space.clone());
+    let first_tri = Triangle {
+        vertices: [bottom_left, top_right, top_left],
+        _normals: [Vec3::ZERO, Vec3::ZERO, Vec3::ZERO],
+        texture_coordinates: [vec2(0., 1.), vec2(1., 0.), vec2(0., 0.)],
+    };
+    let second_tri = Triangle {
+        vertices: [bottom_left, bottom_right, top_right],
+        _normals: [Vec3::NEG_Z, Vec3::NEG_Z, Vec3::NEG_Z],
+        texture_coordinates: [vec2(0., 1.), vec2(1., 1.), vec2(1., 0.)],
+    };
+    draw_planes(&vec![first_tri, second_tri], image, depth_buffer, texture);
 }

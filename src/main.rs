@@ -103,7 +103,7 @@ async fn main() {
     camera.angle.order = Rotation_Order::RPY;
     let mut on_ground = true;
     let mut instant;
-    let skybox = load_image("IceLake/0.jpg");
+    let skybox = load_image("crown.png").await.ok();
     loop {
         let dt = get_frame_time();
         instant = Instant::now();
@@ -144,9 +144,16 @@ async fn main() {
             // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
             // draw_vertices(&i, &camera, image.get_image_data_mut(), &mut depth_buffer);
         }
+        draw_billboard(
+            vec3(0., 0., 0.),
+            vec2(5., 5.),
+            &skybox,
+            &camera,
+            image.get_image_data_mut(),
+            &mut depth_buffer,
+        );
 
         camera.angle.roll += mouse_wheel().1 * 0.1;
-        println!("{}", camera.position);
 
         // for j in &mut models {
         //     j.angle.roll += dt;
