@@ -1,10 +1,33 @@
 use crate::models::{self, Model, Triangle};
 use macroquad::prelude::*;
+use std::ops::Neg;
 
+// if the resolution is too high, it dies when image gets converted into a 1 dimensional array (you
+// can't put too much memory on the stack apparently
 pub const VIRTUAL_WIDTH: usize = 1920 / 4;
 pub const VIRTUAL_HEIGHT: usize = 1080 / 4;
 const DISABLE_BACKFACE_CULLING: bool = false;
 const NEAR_PLANE: f32 = 0.001;
+
+pub struct Camera {
+    pub position: Vec3,
+    pub velocity: Vec3,
+    pub angle: Rotation,
+}
+
+#[derive(Clone)]
+pub struct Rotation {
+    pub roll: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub order: Rotation_Order,
+}
+
+#[derive(Clone)]
+pub enum Rotation_Order {
+    RPY,
+    YPR,
+}
 
 trait Lerp<T> {
     fn lerp_in_place(&mut self, point: T, t: f32);
@@ -22,22 +45,51 @@ impl Lerp<Vec3> for Vec3 {
     }
 }
 
-pub fn lerp_vec2(point1: Vec2, point2: Vec2, t: f32) -> Vec2 {
-    point1 * (1. - t) + point2 * t
+impl std::fmt::Debug for Rotation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Rotation")
+            .field("roll", &self.roll)
+            .field("yaw", &self.yaw)
+            .field("pitch", &self.pitch)
+            .finish()
+    }
 }
 
-pub fn lerp(point1: Vec3, point2: Vec3, t: f32) -> Vec3 {
-    point1 * (1. - t) + point2 * t
+impl Default for Rotation {
+    fn default() -> Self {
+        Self {
+            roll: 0.,
+            yaw: 0.,
+            pitch: 0.,
+            order: Rotation_Order::RPY,
+        }
+    }
 }
 
-fn transform(point: &Vec3, camera: &Camera, local_angle: &Rotation) -> Vec3 {
+impl Neg for Rotation {
+    type Output = Self;
+
+    fn neg(self) -> Self::Output {
+        Rotation {
+            roll: -self.roll,
+            yaw: -self.yaw,
+            pitch: -self.pitch,
+            order: match self.order {
+                Rotation_Order::RPY => Rotation_Order::YPR,
+                Rotation_Order::YPR => Rotation_Order::RPY,
+            },
+        }
+    }
+}
+
+pub fn transform(point: &Vec3, camera: &Camera, local_angle: &Rotation) -> Vec3 {
     rotate(
         move_point(rotate(*point, local_angle), -camera.position),
         &camera.angle,
     )
 }
 
-fn global_to_screen(point: Vec3) -> Vec3 {
+pub fn camera_to_screen(point: Vec3) -> Vec3 {
     assert!(point.z >= NEAR_PLANE - 0.0005);
     let z = point.z;
     let x = ((point.x / z + 1.0) / 2.0) * VIRTUAL_WIDTH as f32;
@@ -46,20 +98,41 @@ fn global_to_screen(point: Vec3) -> Vec3 {
 }
 
 fn rotate(point: Vec3, rotation: &Rotation) -> Vec3 {
-    let temp = Vec3 {
-        x: point.x * rotation.roll.cos() - point.y * rotation.roll.sin(),
-        y: point.x * rotation.roll.sin() + point.y * rotation.roll.cos(),
-        z: point.z,
-    };
-    let temp = Vec3 {
-        x: point.x * rotation.yaw.cos() - point.z * rotation.yaw.sin(),
-        y: point.y,
-        z: point.x * rotation.yaw.sin() + point.z * rotation.yaw.cos(),
-    };
-    Vec3 {
-        x: temp.x,
-        y: temp.y * rotation.pitch.cos() - temp.z * rotation.pitch.sin(),
-        z: temp.y * rotation.pitch.sin() + temp.z * rotation.pitch.cos(),
+    match rotation.order {
+        Rotation_Order::RPY => {
+            let temp = Vec3 {
+                x: point.x * rotation.roll.cos() - point.y * rotation.roll.sin(),
+                y: point.x * rotation.roll.sin() + point.y * rotation.roll.cos(),
+                z: point.z,
+            };
+            let temp = Vec3 {
+                x: temp.x * rotation.yaw.cos() - temp.z * rotation.yaw.sin(),
+                y: temp.y,
+                z: temp.x * rotation.yaw.sin() + temp.z * rotation.yaw.cos(),
+            };
+            Vec3 {
+                x: temp.x,
+                y: temp.y * rotation.pitch.cos() - temp.z * rotation.pitch.sin(),
+                z: temp.y * rotation.pitch.sin() + temp.z * rotation.pitch.cos(),
+            }
+        }
+        Rotation_Order::YPR => {
+            let temp = Vec3 {
+                x: point.x,
+                y: point.y * rotation.pitch.cos() - point.z * rotation.pitch.sin(),
+                z: point.y * rotation.pitch.sin() + point.z * rotation.pitch.cos(),
+            };
+            let temp = Vec3 {
+                x: temp.x * rotation.yaw.cos() - point.z * rotation.yaw.sin(),
+                y: temp.y,
+                z: temp.x * rotation.yaw.sin() + point.z * rotation.yaw.cos(),
+            };
+            Vec3 {
+                x: temp.x * rotation.roll.cos() - temp.y * rotation.roll.sin(),
+                y: temp.x * rotation.roll.sin() + temp.y * rotation.roll.cos(),
+                z: temp.z,
+            }
+        }
     }
 }
 
@@ -315,29 +388,41 @@ pub fn project_planes(model: &Model, camera: &Camera) -> Vec<Triangle> {
         let point1 = points[face[0] as usize];
         let point2 = points[face[1] as usize];
         let point3 = points[face[2] as usize];
-        if signed_area_triangle((point3 - point1).xy(), (point2 - point1).xy()) <= 0.
-            || DISABLE_BACKFACE_CULLING
-        {
-            clip_and_project(
-                &mut new_faces,
-                Triangle {
-                    vertices: [point1, point2, point3],
-                    _normals: [
-                        model.normals[face[0] as usize],
-                        model.normals[face[1] as usize],
-                        model.normals[face[2] as usize],
-                    ],
-                    texture_coordinates: [
-                        model.texture_coordinates[face[0] as usize],
-                        model.texture_coordinates[face[1] as usize],
-                        model.texture_coordinates[face[2] as usize],
-                    ],
-                },
-            );
-        }
+        clip_and_project(
+            &mut new_faces,
+            Triangle {
+                vertices: [point1, point2, point3],
+                _normals: [
+                    model.normals[face[0] as usize],
+                    model.normals[face[1] as usize],
+                    model.normals[face[2] as usize],
+                ],
+                texture_coordinates: [
+                    model.texture_coordinates[face[0] as usize],
+                    model.texture_coordinates[face[1] as usize],
+                    model.texture_coordinates[face[2] as usize],
+                ],
+            },
+        );
     }
     for tri in &mut new_faces {
-        tri.vertices = tri.vertices.map(|x| global_to_screen(x));
+        tri.vertices = tri.vertices.map(|x| camera_to_screen(x));
+    }
+    if !DISABLE_BACKFACE_CULLING {
+        new_faces = new_faces
+            .iter()
+            .filter_map(|x| {
+                if signed_area_triangle(
+                    (x.vertices[2] - x.vertices[0]).xy(),
+                    (x.vertices[1] - x.vertices[0]).xy(),
+                ) > 0.
+                {
+                    None
+                } else {
+                    Some(x.clone())
+                }
+            })
+            .collect::<Vec<_>>();
     }
     new_faces.sort_by(|first, second| {
         let avg1 = first.vertices[0].z + first.vertices[1].z + first.vertices[2].z;
@@ -358,7 +443,7 @@ pub fn project_planes(model: &Model, camera: &Camera) -> Vec<Triangle> {
 //     let projected_points = model
 //         .vertices
 //         .iter()
-//         .filter_map(|x| global_to_screen(transform(x, camera, &model.angle)));
+//         .filter_map(|x| camera_to_screen(transform(x, camera, &model.angle)));
 //     for point in projected_points {
 //         if let (Some(array_position), Some(array_position2)) = (
 //             vec2_to_index(point.xy()),
@@ -417,34 +502,90 @@ fn draw_line_software(
     }
 }
 
-pub struct Camera {
-    pub position: Vec3,
-    pub velocity: Vec3,
-    pub angle: Rotation,
+pub fn intersection_test(camera: &Camera, triangles: Vec<Triangle>) -> Option<Vec3> {
+    let mut minimum: Option<Vec3> = None;
+    let origin = camera.position;
+    let angle = -camera.angle.clone();
+    let temp = Vec3 {
+        x: Vec3::Z.x,
+        y: Vec3::Z.y * angle.pitch.cos() - Vec3::Z.z * angle.pitch.sin(),
+        z: Vec3::Z.y * angle.pitch.sin() + Vec3::Z.z * angle.pitch.cos(),
+    };
+    let direction = Vec3 {
+        x: temp.x * angle.yaw.cos() - temp.z * angle.yaw.sin(),
+        y: temp.y,
+        z: temp.x * angle.yaw.sin() + temp.z * angle.yaw.cos(),
+    };
+    for triangle in triangles {
+        if let Some(x) = moller_trumbore_intersection(origin, direction, triangle) {
+            if let Some(y) = minimum {
+                if x.distance(origin) < y.distance(origin) {
+                    minimum = Some(x);
+                }
+            } else {
+                minimum = Some(x);
+            }
+        }
+    }
+    minimum
 }
 
-pub struct Rotation {
-    pub roll: f32,
-    pub yaw: f32,
-    pub pitch: f32,
-}
-
-impl std::fmt::Debug for Rotation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Rotation")
-            .field("roll", &self.roll)
-            .field("yaw", &self.yaw)
-            .field("pitch", &self.pitch)
-            .finish()
+pub fn draw_skybox(camera: &Camera) {
+    let inverse_angle = -camera.angle.clone();
+    for x in 0..VIRTUAL_WIDTH {
+        for y in 0..VIRTUAL_HEIGHT {
+            let local_x = x as f32 / VIRTUAL_WIDTH as f32 * 2. - 1.;
+            let local_y = y as f32 / VIRTUAL_HEIGHT as f32 * 2. - 1.;
+        }
     }
 }
 
-impl Default for Rotation {
-    fn default() -> Self {
-        Self {
-            roll: 0.,
-            yaw: 0.,
-            pitch: 0.,
-        }
+fn moller_trumbore_intersection(origin: Vec3, direction: Vec3, triangle: Triangle) -> Option<Vec3> {
+    let e1 = triangle.vertices[1] - triangle.vertices[0];
+    let e2 = triangle.vertices[2] - triangle.vertices[0];
+
+    let ray_cross_e2 = direction.cross(e2);
+    let det = e1.dot(ray_cross_e2);
+
+    if det > -f32::EPSILON && det < f32::EPSILON {
+        return None; // This ray is parallel to this triangle.
+    }
+
+    let inv_det = 1.0 / det;
+    let s = origin - triangle.vertices[0];
+    let u = inv_det * s.dot(ray_cross_e2);
+    if u < 0.0 || u > 1.0 {
+        return None;
+    }
+
+    let s_cross_e1 = s.cross(e1);
+    let v = inv_det * direction.dot(s_cross_e1);
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    // At this stage we can compute t to find out where the intersection point is on the line.
+    let t = inv_det * e2.dot(s_cross_e1);
+
+    if t > f32::EPSILON {
+        // ray intersection
+        let intersection_point = origin + direction * t;
+        return Some(intersection_point);
+    } else {
+        // This means that there is a line intersection but not a ray intersection.
+        return None;
+    }
+}
+
+pub fn draw_billboard(
+    position: Vec3,
+    size: Vec2,
+    texture: &Image,
+    camera: &Camera,
+    image: &mut [[u8; 4]],
+    depth_buffer: &mut [f32; VIRTUAL_HEIGHT * VIRTUAL_WIDTH],
+) {
+    let position_in_camera_space = transform(&position, camera, &Rotation::default());
+    if let Some(x) = vec2_to_index(position_in_camera_space.xy()) {
+        image[x] = [255, 255, 255, 255];
     }
 }

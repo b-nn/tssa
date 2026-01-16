@@ -6,9 +6,9 @@ use engine::Camera;
 use engine::*;
 use models::*;
 
-use std::{f32::consts::PI, time::Instant};
+use std::{f32::consts::PI, panic, time::Instant};
 
-use macroquad::prelude::*;
+use macroquad::prelude::{camera::mouse, *};
 
 const GRAVITY: f32 = 80.0;
 const SENSITIVITY: f32 = 0.5;
@@ -73,6 +73,7 @@ async fn main() {
     texture.set_filter(FilterMode::Nearest);
     let file_names = ["PLEASE", "basic", "crown", "hallways"];
     let mut model_index = 0;
+    let mut last_point = None;
 
     let mut models = load_model_obj(file_names[model_index]).await;
     // let mut new_model = Model {
@@ -99,8 +100,10 @@ async fn main() {
         velocity: Vec3::ZERO,
         angle: Rotation::default(),
     };
+    camera.angle.order = Rotation_Order::RPY;
     let mut on_ground = true;
     let mut instant;
+    let skybox = load_image("IceLake/0.jpg");
     loop {
         let dt = get_frame_time();
         instant = Instant::now();
@@ -117,9 +120,33 @@ async fn main() {
                 &mut depth_buffer,
                 &i.texture,
             );
+            let faces = i
+                .faces
+                .iter()
+                .map(|x| Triangle {
+                    vertices: [
+                        i.vertices[x[0] as usize],
+                        i.vertices[x[1] as usize],
+                        i.vertices[x[2] as usize],
+                    ],
+                    _normals: [Vec3::ZERO; 3],
+                    texture_coordinates: [Vec2::ZERO; 3],
+                })
+                .collect();
+            if !is_mouse_button_down(MouseButton::Left) {
+                last_point = intersection_test(&camera, faces);
+            }
+            if let Some(point) = last_point {
+                let t = camera_to_screen(transform(&point, &camera, &Rotation::default()));
+                image.set_pixel(t.x as u32, t.y as u32, RED);
+            }
+
             // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
             // draw_vertices(&i, &camera, image.get_image_data_mut(), &mut depth_buffer);
         }
+
+        camera.angle.roll += mouse_wheel().1 * 0.1;
+        println!("{}", camera.position);
 
         // for j in &mut models {
         //     j.angle.roll += dt;
