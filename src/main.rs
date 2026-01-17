@@ -95,11 +95,7 @@ async fn main() {
     //     new_model.vertices.append(&mut model.vertices);
     // }
 
-    let mut camera = Camera {
-        position: Vec3::ZERO,
-        velocity: Vec3::ZERO,
-        angle: Rotation::default(),
-    };
+    let mut camera = Camera::default();
     camera.angle.order = Rotation_Order::RPY;
     let mut on_ground = true;
     let mut instant;
@@ -137,13 +133,15 @@ async fn main() {
                 last_point = intersection_test(&camera, faces);
             }
             if let Some(point) = last_point {
-                let t = camera_to_screen(transform(&point, &camera, &Rotation::default()));
+                let t = camera_to_screen(transform(&point, &camera, &Rotation::default()), &camera);
                 image.set_pixel(t.x as u32, t.y as u32, RED);
             }
 
             // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
             // draw_vertices(&i, &camera, image.get_image_data_mut(), &mut depth_buffer);
         }
+        camera.aspect_ratio = screen_height() / screen_width();
+        camera.update();
         draw_billboard(
             vec3(0., 0., 0.),
             vec2(5., 5.),
@@ -152,8 +150,7 @@ async fn main() {
             image.get_image_data_mut(),
             &mut depth_buffer,
         );
-
-        camera.angle.roll += mouse_wheel().1 * 0.1;
+        camera.FOV += mouse_wheel().1;
 
         // for j in &mut models {
         //     j.angle.roll += dt;

@@ -13,6 +13,32 @@ pub struct Camera {
     pub position: Vec3,
     pub velocity: Vec3,
     pub angle: Rotation,
+    pub FOV: f32,
+    pub aspect_ratio: f32, // expressed in height:width, aka 16:9 would be 9:16
+    width_multiplier: f32,
+    height_multiplier: f32,
+}
+
+impl Camera {
+    pub fn update(&mut self) {
+        self.width_multiplier = (self.FOV.min(160.).max(20.) / 2.).to_radians().tan();
+        self.height_multiplier = self.aspect_ratio * self.width_multiplier;
+        self.width_multiplier = 1. / self.width_multiplier;
+        self.height_multiplier = 1. / self.height_multiplier;
+    }
+    pub fn default() -> Self {
+        let mut t = Camera {
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            angle: Rotation::default(),
+            aspect_ratio: 9. / 16.,
+            FOV: 90.,
+            width_multiplier: 0.,
+            height_multiplier: 0.,
+        };
+        t.update();
+        t
+    }
 }
 
 #[derive(Clone)]
@@ -89,13 +115,15 @@ pub fn transform(point: &Vec3, camera: &Camera, local_angle: &Rotation) -> Vec3 
     )
 }
 
-pub fn camera_to_screen(point: Vec3) -> Vec3 {
+pub fn camera_to_screen(point: Vec3, camera: &Camera) -> Vec3 {
     if point.z < NEAR_PLANE - 0.0005 {
         return Vec3::ZERO;
     };
+    let width = camera.width_multiplier;
+    let height = camera.height_multiplier;
     let z = point.z;
-    let x = ((point.x / z + 1.0) / 2.0) * VIRTUAL_WIDTH as f32;
-    let y = ((point.y / z - 1.0) / -2.0) * VIRTUAL_HEIGHT as f32;
+    let x = ((point.x * width / z + 1.0) / 2.0) * VIRTUAL_WIDTH as f32;
+    let y = ((point.y * height / z - 1.0) / -2.0) * VIRTUAL_HEIGHT as f32;
     Vec3 { x: x, y: y, z: z }
 }
 
@@ -408,7 +436,7 @@ pub fn project_planes(model: &Model, camera: &Camera) -> Vec<Triangle> {
         );
     }
     for tri in &mut new_faces {
-        tri.vertices = tri.vertices.map(|x| camera_to_screen(x));
+        tri.vertices = tri.vertices.map(|x| camera_to_screen(x, camera));
     }
     if !DISABLE_BACKFACE_CULLING {
         new_faces = new_faces
@@ -589,13 +617,13 @@ pub fn draw_billboard(
     let mut position_in_camera_space = transform(&position, camera, &Rotation::default());
     position_in_camera_space.x -= size.x / 2.;
     position_in_camera_space.y += size.y / 2.;
-    let top_left = camera_to_screen(position_in_camera_space.clone());
+    let top_left = camera_to_screen(position_in_camera_space.clone(), camera);
     position_in_camera_space.x += size.x;
-    let top_right = camera_to_screen(position_in_camera_space.clone());
+    let top_right = camera_to_screen(position_in_camera_space.clone(), camera);
     position_in_camera_space.y -= size.y;
-    let bottom_right = camera_to_screen(position_in_camera_space.clone());
+    let bottom_right = camera_to_screen(position_in_camera_space.clone(), camera);
     position_in_camera_space.x -= size.x;
-    let bottom_left = camera_to_screen(position_in_camera_space.clone());
+    let bottom_left = camera_to_screen(position_in_camera_space.clone(), camera);
     let first_tri = Triangle {
         vertices: [bottom_left, top_right, top_left],
         _normals: [Vec3::ZERO, Vec3::ZERO, Vec3::ZERO],
