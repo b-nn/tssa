@@ -6,7 +6,7 @@ use std::ops::Neg;
 // can't put too much memory on the stack apparently
 pub const VIRTUAL_WIDTH: usize = 1920 / 4;
 pub const VIRTUAL_HEIGHT: usize = 1080 / 4;
-const DISABLE_BACKFACE_CULLING: bool = true;
+const DISABLE_BACKFACE_CULLING: bool = false;
 const NEAR_PLANE: f32 = 0.001;
 
 pub struct Camera {
@@ -113,6 +113,12 @@ pub fn transform(point: &Vec3, camera: &Camera, local_angle: &Rotation) -> Vec3 
         move_point(rotate(*point, local_angle), -camera.position),
         &camera.angle,
     )
+}
+pub fn transform_triangle(mut tri: Triangle, camera: &Camera, local_angle: &Rotation) -> Triangle {
+    for point in &mut tri.vertices {
+        *point = transform(point, camera, local_angle);
+    }
+    tri
 }
 
 pub fn camera_to_screen(point: Vec3, camera: &Camera) -> Vec3 {
@@ -315,9 +321,9 @@ pub fn draw_planes(
                             image[index] = [color[0], color[1], color[2], 255];
                         }
                         None => {
-                            let hmm = (face._normals[0] * weight0
-                                + face._normals[1] * weight1
-                                + face._normals[2] * weight2)
+                            let hmm = (face.normals[0] * weight0
+                                + face.normals[1] * weight1
+                                + face.normals[2] * weight2)
                                 / total_area;
                             image[index] = [
                                 (hmm.x * 122. + 122.) as u8,
@@ -354,24 +360,24 @@ fn clip_and_project(list: &mut Vec<Triangle>, mut candidate: Triangle) {
             let weight2_to_0 = (NEAR_PLANE - t[2].z) / (t[0].z - t[2].z);
             let vertices = candidate.vertices;
             let texture = candidate.texture_coordinates;
-            let normals = candidate._normals;
+            let normals = candidate.normals;
 
             candidate.vertices[1].lerp_in_place(t[0], weight1_to_0);
             candidate.vertices[2].lerp_in_place(t[0], weight2_to_0);
-            let anchor = candidate._normals[0];
-            candidate._normals[1].lerp_in_place(anchor, weight1_to_0);
-            candidate._normals[2].lerp_in_place(anchor, weight2_to_0);
+            let anchor = candidate.normals[0];
+            candidate.normals[1].lerp_in_place(anchor, weight1_to_0);
+            candidate.normals[2].lerp_in_place(anchor, weight2_to_0);
             let anchor = candidate.texture_coordinates[0];
             candidate.texture_coordinates[1].lerp_in_place(anchor, weight1_to_0);
             candidate.texture_coordinates[2].lerp_in_place(anchor, weight2_to_0);
             let new1 = Triangle {
                 vertices: [vertices[1], vertices[2], candidate.vertices[2]],
-                _normals: [normals[1], normals[2], candidate._normals[2]],
+                normals: [normals[1], normals[2], candidate.normals[2]],
                 texture_coordinates: [texture[1], texture[2], candidate.texture_coordinates[2]],
             };
             let new2 = Triangle {
                 vertices: [vertices[1], candidate.vertices[2], candidate.vertices[1]],
-                _normals: [normals[1], candidate._normals[2], candidate._normals[1]],
+                normals: [normals[1], candidate.normals[2], candidate.normals[1]],
                 texture_coordinates: [
                     texture[1],
                     candidate.texture_coordinates[2],
@@ -392,9 +398,9 @@ fn clip_and_project(list: &mut Vec<Triangle>, mut candidate: Triangle) {
 
             candidate.vertices[1].lerp_in_place(t[0], weight1_to_0);
             candidate.vertices[2].lerp_in_place(t[0], weight2_to_0);
-            let anchor = candidate._normals[0];
-            candidate._normals[1].lerp_in_place(anchor, weight1_to_0);
-            candidate._normals[2].lerp_in_place(anchor, weight2_to_0);
+            let anchor = candidate.normals[0];
+            candidate.normals[1].lerp_in_place(anchor, weight1_to_0);
+            candidate.normals[2].lerp_in_place(anchor, weight2_to_0);
             let anchor = candidate.texture_coordinates[0];
             candidate.texture_coordinates[1].lerp_in_place(anchor, weight1_to_0);
             candidate.texture_coordinates[2].lerp_in_place(anchor, weight2_to_0);
@@ -405,35 +411,16 @@ fn clip_and_project(list: &mut Vec<Triangle>, mut candidate: Triangle) {
 }
 
 pub fn project_planes(model: &Model, camera: &Camera) -> Vec<Triangle> {
-    let mut new_faces: Vec<Triangle> = vec![];
-    let points = model
-        .vertices
-        .iter()
-        .map(|x| transform(x, camera, &model.angle))
-        .collect::<Vec<_>>();
-    if model.vertices.len() == 0 {
+    if model.triangles.len() == 0 {
         return vec![];
     }
-    for face in &model.faces {
-        let point1 = points[face[0] as usize];
-        let point2 = points[face[1] as usize];
-        let point3 = points[face[2] as usize];
-        clip_and_project(
-            &mut new_faces,
-            Triangle {
-                vertices: [point1, point2, point3],
-                _normals: [
-                    model.normals[face[0] as usize],
-                    model.normals[face[1] as usize],
-                    model.normals[face[2] as usize],
-                ],
-                texture_coordinates: [
-                    model.texture_coordinates[face[0] as usize],
-                    model.texture_coordinates[face[1] as usize],
-                    model.texture_coordinates[face[2] as usize],
-                ],
-            },
-        );
+    let mut new_faces: Vec<Triangle> = vec![];
+    let triangles = model
+        .triangles
+        .iter()
+        .map(|x| transform_triangle(x.clone(), camera, &model.angle));
+    for face in triangles {
+        clip_and_project(&mut new_faces, face);
     }
     for tri in &mut new_faces {
         tri.vertices = tri.vertices.map(|x| camera_to_screen(x, camera));
@@ -532,28 +519,20 @@ fn draw_line_software(
     }
 }
 
-pub fn intersection_test(camera: &Camera, triangles: Vec<Triangle>) -> Option<Vec3> {
-    let mut minimum: Option<Vec3> = None;
-    let origin = camera.position;
-    let angle = -camera.angle.clone();
-    let temp = Vec3 {
-        x: Vec3::Z.x,
-        y: Vec3::Z.y * angle.pitch.cos() - Vec3::Z.z * angle.pitch.sin(),
-        z: Vec3::Z.y * angle.pitch.sin() + Vec3::Z.z * angle.pitch.cos(),
-    };
-    let direction = Vec3 {
-        x: temp.x * angle.yaw.cos() - temp.z * angle.yaw.sin(),
-        y: temp.y,
-        z: temp.x * angle.yaw.sin() + temp.z * angle.yaw.cos(),
-    };
+pub fn intersection_test(
+    origin: Vec3,
+    direction: Vec3,
+    triangles: &Vec<Triangle>,
+) -> Option<(Vec3, &Triangle)> {
+    let mut minimum: Option<(Vec3, &Triangle)> = None;
     for triangle in triangles {
         if let Some(x) = moller_trumbore_intersection(origin, direction, triangle) {
             if let Some(y) = minimum {
-                if x.distance(origin) < y.distance(origin) {
-                    minimum = Some(x);
+                if x.distance(origin) < y.0.distance(origin) {
+                    minimum = Some((x, triangle));
                 }
             } else {
-                minimum = Some(x);
+                minimum = Some((x, triangle));
             }
         }
     }
@@ -570,7 +549,11 @@ pub fn draw_skybox(camera: &Camera) {
     }
 }
 
-fn moller_trumbore_intersection(origin: Vec3, direction: Vec3, triangle: Triangle) -> Option<Vec3> {
+fn moller_trumbore_intersection(
+    origin: Vec3,
+    direction: Vec3,
+    triangle: &Triangle,
+) -> Option<Vec3> {
     let e1 = triangle.vertices[1] - triangle.vertices[0];
     let e2 = triangle.vertices[2] - triangle.vertices[0];
 
@@ -626,12 +609,12 @@ pub fn draw_billboard(
     let bottom_left = camera_to_screen(position_in_camera_space.clone(), camera);
     let first_tri = Triangle {
         vertices: [bottom_left, top_right, top_left],
-        _normals: [Vec3::ZERO, Vec3::ZERO, Vec3::ZERO],
+        normals: [Vec3::ZERO, Vec3::ZERO, Vec3::ZERO],
         texture_coordinates: [vec2(0., 1.), vec2(1., 0.), vec2(0., 0.)],
     };
     let second_tri = Triangle {
         vertices: [bottom_left, bottom_right, top_right],
-        _normals: [Vec3::NEG_Z, Vec3::NEG_Z, Vec3::NEG_Z],
+        normals: [Vec3::NEG_Z, Vec3::NEG_Z, Vec3::NEG_Z],
         texture_coordinates: [vec2(0., 1.), vec2(1., 1.), vec2(1., 0.)],
     };
     draw_planes(&vec![first_tri, second_tri], image, depth_buffer, texture);

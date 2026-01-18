@@ -3,19 +3,15 @@ use macroquad::prelude::*;
 
 #[derive(Debug)]
 pub struct Model {
-    pub vertices: Vec<Vec3>,
-    pub faces: Vec<[u32; 3]>,
-    pub normals: Vec<Vec3>,
-    pub _normal_indices: Vec<[u32; 3]>,
+    pub triangles: Vec<Triangle>,
     pub texture: Option<Image>,
-    pub texture_coordinates: Vec<Vec2>,
     pub angle: Rotation,
 }
 
 #[derive(Debug, Clone)]
 pub struct Triangle {
     pub vertices: [Vec3; 3],
-    pub _normals: [Vec3; 3],
+    pub normals: [Vec3; 3],
     pub texture_coordinates: [Vec2; 3],
 }
 
@@ -23,17 +19,17 @@ impl Triangle {
     pub fn rotate(&mut self) {
         let temp = (
             self.vertices[0],
-            self._normals[0],
+            self.normals[0],
             self.texture_coordinates[0],
         );
         self.vertices[0] = self.vertices[1];
-        self._normals[0] = self._normals[1];
+        self.normals[0] = self.normals[1];
         self.texture_coordinates[0] = self.texture_coordinates[1];
         self.vertices[1] = self.vertices[2];
-        self._normals[1] = self._normals[2];
+        self.normals[1] = self.normals[2];
         self.texture_coordinates[1] = self.texture_coordinates[2];
         self.vertices[2] = temp.0;
-        self._normals[2] = temp.1;
+        self.normals[2] = temp.1;
         self.texture_coordinates[2] = temp.2;
     }
 }
@@ -48,7 +44,7 @@ pub async fn load_model_obj(file_name: &str) -> Vec<Model> {
     let models = file
         .iter()
         .map(|x| {
-            let points = x
+            let vertici_temp = x
                 .mesh
                 .positions
                 .chunks(3)
@@ -80,15 +76,30 @@ pub async fn load_model_obj(file_name: &str) -> Vec<Model> {
                 .collect::<Vec<_>>();
 
             Model {
-                vertices: points,
-                faces: faces,
-                normals: normals,
-                _normal_indices: normal_indices,
+                triangles: faces
+                    .iter()
+                    .map(|x| Triangle {
+                        vertices: [
+                            vertici_temp[x[0] as usize],
+                            vertici_temp[x[1] as usize],
+                            vertici_temp[x[2] as usize],
+                        ],
+                        normals: [
+                            normals[x[0] as usize],
+                            normals[x[1] as usize],
+                            normals[x[2] as usize],
+                        ],
+                        texture_coordinates: [
+                            text_coordinates[x[0] as usize],
+                            text_coordinates[x[1] as usize],
+                            text_coordinates[x[2] as usize],
+                        ],
+                    })
+                    .collect(),
                 texture: match &texture {
                     Some(x) => Some(x.get_texture_data()),
                     None => None,
                 },
-                texture_coordinates: text_coordinates,
                 angle: Rotation::default(),
             }
         })

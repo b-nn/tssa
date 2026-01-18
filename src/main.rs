@@ -2,15 +2,20 @@
 
 mod engine;
 mod models;
+mod physics;
 use engine::Camera;
 use engine::*;
 use models::*;
+use physics::*;
 
 use std::{f32::consts::PI, panic, time::Instant};
 
-use macroquad::prelude::{camera::mouse, *};
+use macroquad::{
+    file,
+    prelude::{camera::mouse, *},
+};
 
-const GRAVITY: f32 = 80.0;
+const GRAVITY: f32 = 1.0;
 const SENSITIVITY: f32 = 0.5;
 
 fn handle_camera(camera: &mut Camera, dt: f32, on_ground: &mut bool) {
@@ -71,7 +76,7 @@ async fn main() {
     let mut depth_buffer;
     let texture = Texture2D::from_image(&image);
     texture.set_filter(FilterMode::Nearest);
-    let file_names = ["PLEASE", "basic", "crown", "hallways"];
+    let file_names = ["PLEASE", "basic", "crown", "hallways", "metaballs"];
     let mut model_index = 0;
     let mut last_point = None;
 
@@ -100,6 +105,9 @@ async fn main() {
     let mut on_ground = true;
     let mut instant;
     let skybox = load_image("crown.png").await.ok();
+    let goal = load_image("silly.png").await.ok();
+    let mut things = vec![Silly::default(); 50];
+    let mut gravity = Vec3::NEG_Y * GRAVITY;
     loop {
         let dt = get_frame_time();
         instant = Instant::now();
@@ -116,22 +124,6 @@ async fn main() {
                 &mut depth_buffer,
                 &i.texture,
             );
-            let faces = i
-                .faces
-                .iter()
-                .map(|x| Triangle {
-                    vertices: [
-                        i.vertices[x[0] as usize],
-                        i.vertices[x[1] as usize],
-                        i.vertices[x[2] as usize],
-                    ],
-                    _normals: [Vec3::ZERO; 3],
-                    texture_coordinates: [Vec2::ZERO; 3],
-                })
-                .collect();
-            if !is_mouse_button_down(MouseButton::Left) {
-                last_point = intersection_test(&camera, faces);
-            }
             if let Some(point) = last_point {
                 let t = camera_to_screen(transform(&point, &camera, &Rotation::default()), &camera);
                 image.set_pixel(t.x as u32, t.y as u32, RED);
@@ -140,16 +132,42 @@ async fn main() {
             // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
             // draw_vertices(&i, &camera, image.get_image_data_mut(), &mut depth_buffer);
         }
-        camera.aspect_ratio = screen_height() / screen_width();
-        camera.update();
+        for thing in &mut things {
+            tick(
+                dt,
+                &mut thing.gravity,
+                &mut thing.position,
+                &mut thing.velocity,
+                &models[0].triangles,
+            );
+            draw_billboard(
+                thing.position,
+                vec2(0.5, 0.5),
+                &skybox,
+                &camera,
+                image.get_image_data_mut(),
+                &mut depth_buffer,
+            );
+        }
         draw_billboard(
-            vec3(0., 0., 0.),
-            vec2(5., 5.),
+            vec3(1.5, -2.5, -14.4),
+            vec2(1.0, 1.0),
+            &goal,
+            &camera,
+            image.get_image_data_mut(),
+            &mut depth_buffer,
+        );
+        println!("{}", camera.position);
+        draw_billboard(
+            vec3(0., 8., 0.),
+            vec2(0.5, 0.5),
             &skybox,
             &camera,
             image.get_image_data_mut(),
             &mut depth_buffer,
         );
+        camera.aspect_ratio = screen_height() / screen_width();
+        camera.update();
         camera.FOV += mouse_wheel().1;
 
         // for j in &mut models {
@@ -165,6 +183,10 @@ async fn main() {
             model_index %= file_names.len();
             println!("{}", model_index);
             models = load_model_obj(file_names[model_index]).await;
+            for thing in &mut things {
+                *thing = Silly::default();
+            }
+            gravity = Vec3::NEG_Y * GRAVITY;
         }
         if is_key_pressed(KeyCode::Q) {
             model_index -= 1;
