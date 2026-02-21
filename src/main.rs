@@ -17,6 +17,8 @@ use macroquad::{
 
 const GRAVITY: f32 = 1.0;
 const SENSITIVITY: f32 = 0.5;
+const GOAL_POSITION: Vec3 = vec3(1.5, -2.5, -14.4);
+const DETERMINED_DT: f32 = 1. / 144.;
 
 fn handle_camera(camera: &mut Camera, dt: f32, on_ground: &mut bool) {
     let camera_speed = if is_key_down(KeyCode::LeftShift) {
@@ -106,8 +108,13 @@ async fn main() {
     let mut instant;
     let skybox = load_image("crown.png").await.ok();
     let goal = load_image("silly.png").await.ok();
-    let mut things = vec![Silly::default(); 50];
-    let mut gravity = Vec3::NEG_Y * GRAVITY;
+    let mut things = vec![
+        Silly::new(SillyType::NoGravity, GOAL_POSITION),
+        Silly::new(SillyType::Boost, GOAL_POSITION),
+        Silly::new(SillyType::GoalSeeker, GOAL_POSITION),
+        Silly::new(SillyType::MinSpeed, GOAL_POSITION),
+        Silly::new(SillyType::Normal, GOAL_POSITION),
+    ];
     loop {
         let dt = get_frame_time();
         instant = Instant::now();
@@ -133,13 +140,8 @@ async fn main() {
             // draw_vertices(&i, &camera, image.get_image_data_mut(), &mut depth_buffer);
         }
         for thing in &mut things {
-            tick(
-                dt,
-                &mut thing.gravity,
-                &mut thing.position,
-                &mut thing.velocity,
-                &models[0].triangles,
-            );
+            tick(DETERMINED_DT, thing, &models[0].triangles);
+            thing.special();
             draw_billboard(
                 thing.position,
                 vec2(0.5, 0.5),
@@ -157,7 +159,6 @@ async fn main() {
             image.get_image_data_mut(),
             &mut depth_buffer,
         );
-        println!("{}", camera.position);
         draw_billboard(
             vec3(0., 8., 0.),
             vec2(0.5, 0.5),
@@ -184,15 +185,17 @@ async fn main() {
             println!("{}", model_index);
             models = load_model_obj(file_names[model_index]).await;
             for thing in &mut things {
-                *thing = Silly::default();
+                thing.reset();
             }
-            gravity = Vec3::NEG_Y * GRAVITY;
         }
         if is_key_pressed(KeyCode::Q) {
             model_index -= 1;
             model_index %= file_names.len();
             println!("{}", model_index);
             models = load_model_obj(file_names[model_index]).await;
+            for thing in &mut things {
+                thing.reset();
+            }
         }
 
         texture.update(&image);
