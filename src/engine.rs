@@ -9,6 +9,10 @@ pub const VIRTUAL_HEIGHT: usize = 1080 / 4;
 const DISABLE_BACKFACE_CULLING: bool = false;
 const NEAR_PLANE: f32 = 0.001;
 
+pub trait Drawable {
+    fn draw(&self, state: &mut State);
+}
+
 pub struct Camera {
     pub position: Vec3,
     pub velocity: Vec3,
@@ -17,6 +21,13 @@ pub struct Camera {
     pub aspect_ratio: f32, // expressed in height:width, aka 16:9 would be 9:16
     width_multiplier: f32,
     height_multiplier: f32,
+}
+
+pub struct State {
+    pub camera: Camera,
+    depth_buffer: [f32; VIRTUAL_WIDTH * VIRTUAL_HEIGHT],
+    image: Image,
+    texture: Texture2D,
 }
 
 impl Camera {
@@ -38,6 +49,63 @@ impl Camera {
         };
         t.update();
         t
+    }
+}
+
+impl State {
+    pub fn reset_image(&mut self) {
+        self.image = Image::gen_image_color(VIRTUAL_WIDTH as u16, VIRTUAL_HEIGHT as u16, BLACK);
+        self.depth_buffer = [100.0; VIRTUAL_WIDTH * VIRTUAL_HEIGHT];
+    }
+    pub fn draw_model(&mut self, model: &Model) {
+        let faces = project_planes(model, &self.camera);
+        draw_planes(
+            &faces,
+            self.image.get_image_data_mut(),
+            &mut self.depth_buffer,
+            &model.texture,
+        );
+    }
+    pub fn draw_billboard(&mut self, position: Vec3, size: Vec2, texture: &Option<Image>) {
+        draw_billboard(
+            position,
+            size,
+            texture,
+            &self.camera,
+            self.image.get_image_data_mut(),
+            &mut self.depth_buffer,
+        );
+    }
+    pub fn render_to_screen(&mut self) {
+        self.texture.update(&self.image);
+        draw_texture_ex(
+            &self.texture,
+            0.,
+            0.,
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(vec2(screen_width(), screen_height())),
+                ..Default::default()
+            },
+        );
+    }
+    pub fn draw(&mut self, object: &dyn Drawable) {
+        object.draw(self);
+    }
+    pub fn init() -> Self {
+        let temp_image = Image::gen_image_color(
+            VIRTUAL_WIDTH.try_into().unwrap(),
+            VIRTUAL_HEIGHT.try_into().unwrap(),
+            WHITE,
+        );
+        let texture = Texture2D::from_image(&temp_image);
+        texture.set_filter(FilterMode::Nearest);
+        State {
+            camera: Camera::default(),
+            depth_buffer: [100.0; VIRTUAL_WIDTH * VIRTUAL_HEIGHT],
+            image: Image::empty(),
+            texture: texture,
+        }
     }
 }
 
