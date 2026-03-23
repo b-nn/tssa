@@ -1,20 +1,18 @@
 use std::u32;
 
-use macroquad::{math::Vec3, miniquad};
+use macroquad::{math::Vec3, miniquad::VertexStep, rand::rand};
 
-use crate::Drawable as OtherDrawable;
 use crate::*;
 
 const U32_MAX_AS_F32: f32 = u32::MAX as f32;
 
 #[derive(Clone)]
-pub struct Silly<'a> {
+pub struct Silly {
     pub position: Vec3,
     pub velocity: Vec3,
     pub gravity: Vec3,
     pub kind: SillyType,
     pub goal_position: Vec3,
-    pub texture: &'a Option<Image>,
 }
 
 #[derive(Clone)]
@@ -26,7 +24,7 @@ pub enum SillyType {
     NoGravity,
 }
 
-impl Silly<'_> {
+impl Silly {
     pub fn special(&mut self) {
         match self.kind {
             SillyType::Normal | SillyType::Boost => (),
@@ -56,49 +54,13 @@ impl Silly<'_> {
             _ => (),
         }
     }
-
-    pub fn tick(&mut self, dt: f32, planes: &Vec<Triangle>) {
-        self.velocity += self.gravity * dt;
-        let t = self.bounce(self.velocity * dt, planes, 0);
-    }
-
-    fn bounce(&mut self, mut movement: Vec3, planes: &Vec<Triangle>, depth: i32) -> i32 {
-        if depth > 100 {
-            println!("UHHHH");
-            return depth;
-        }
-        let mut rtr = depth;
-        if let Some(x) = intersection_test(self.position, movement, planes) {
-            if x.0.distance(self.position) <= movement.length() + 0.0001 {
-                // movement -= movement * x.0.distance(self.position);
-                let triangle = x.1;
-                let normal = (triangle.vertices[1] - triangle.vertices[0])
-                    .cross(triangle.vertices[2] - triangle.vertices[0])
-                    .normalize();
-                self.position = x.0 + normal * 0.0001;
-                self.velocity = self.velocity - normal.dot(self.velocity) * normal * 2.;
-                movement = movement - normal.dot(movement) * normal * 2.;
-                movement -= x.0.distance(self.position);
-                rtr = self.bounce(movement, planes, depth + 1);
-            } else {
-                self.position += movement;
-            }
-            self.special_on_bounce();
-        } else {
-            self.position += movement;
-        }
-        rtr
-    }
-
-    // WARNING: don't forget to update reset() as well
-    pub fn new<'a>(kind: SillyType, goal_position: Vec3, texture: &'a Option<Image>) -> Silly<'a> {
+    pub fn new(kind: SillyType, goal_position: Vec3) -> Self {
         let mut temp = Silly {
             position: Vec3::ZERO,
             velocity: vec3(0., 0., 0.),
             gravity: vec3(0., -80., 0.),
             kind: kind.clone(),
             goal_position: goal_position,
-            texture: texture,
         };
         match kind {
             SillyType::NoGravity => {
@@ -110,14 +72,35 @@ impl Silly<'_> {
         temp
     }
     pub fn reset(&mut self) {
-        self.position = Vec3::ZERO;
-        self.velocity = vec3(0., 0., 0.);
-        self.gravity = vec3(0., -80., 0.);
+        *self = Silly::new(self.kind.clone(), self.goal_position);
     }
 }
 
-impl OtherDrawable for Silly<'_> {
-    fn draw(&self, state: &mut State) {
-        state.draw_billboard(self.position, vec2(0.5, 0.5), &self.texture);
+pub fn tick(dt: f32, thing: &mut Silly, planes: &Vec<Triangle>) {
+    thing.velocity += thing.gravity * dt;
+    let mut exit = false;
+    let mut depth = 0;
+    while !exit && depth < 100 {
+        if let Some(x) = intersection_test(thing.position, thing.velocity, planes) {
+            if x.0.distance(thing.position) < thing.velocity.length() * dt {
+                // thing.velocity -= thing.velocity * x.0.distance(thing.position);
+                let triangle = x.1;
+                let normal = (triangle.vertices[1] - triangle.vertices[0])
+                    .cross(triangle.vertices[2] - triangle.vertices[0])
+                    .normalize();
+                thing.position = x.0 + normal * 0.0001;
+                thing.velocity = thing.velocity - normal.dot(thing.velocity) * normal * 2.;
+            } else {
+                exit = true;
+            }
+            thing.special_on_bounce();
+            depth += 1;
+        } else {
+            exit = true;
+        }
     }
+    if depth >= 90 {
+        println!("wtf");
+    }
+    thing.position += thing.velocity * dt;
 }

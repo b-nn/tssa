@@ -8,7 +8,7 @@ use engine::*;
 use models::*;
 use physics::*;
 
-use std::{env, f32::consts::PI, panic, time::Instant};
+use std::{f32::consts::PI, panic, time::Instant};
 
 use macroquad::{
     file,
@@ -70,12 +70,37 @@ async fn main() {
     set_cursor_grab(true);
     show_mouse(false);
     let mut _timer = 0.0;
+    let mut image = Image::gen_image_color(
+        VIRTUAL_WIDTH.try_into().unwrap(),
+        VIRTUAL_HEIGHT.try_into().unwrap(),
+        WHITE,
+    );
+    let mut depth_buffer;
+    let texture = Texture2D::from_image(&image);
+    texture.set_filter(FilterMode::Nearest);
     let file_names = ["PLEASE", "basic", "crown", "hallways", "metaballs"];
     let mut model_index = 0;
-
-    let mut state = State::init();
+    let mut last_point = None;
 
     let mut models = load_model_obj(file_names[model_index]).await;
+    // let mut new_model = Model {
+    //     vertices: vec![],
+    //     normals: vec![],
+    //     faces: vec![],
+    //     _normal_indices: vec![],
+    // };
+    // for model in &mut models {
+    //     let length = new_model.vertices.len();
+    //     new_model.faces.append(
+    //         &mut model
+    //             .faces
+    //             .iter()
+    //             .map(|x| x.map(|y| y + length as u32))
+    //             .collect::<Vec<_>>(),
+    //     );
+    //     new_model.normals.append(&mut model.normals);
+    //     new_model.vertices.append(&mut model.vertices);
+    // }
 
     let mut camera = Camera::default();
     camera.angle.order = Rotation_Order::RPY;
@@ -84,11 +109,11 @@ async fn main() {
     let skybox = load_image("crown.png").await.ok();
     let goal = load_image("silly.png").await.ok();
     let mut things = vec![
-        // Silly::new(SillyType::NoGravity, GOAL_POSITION, &skybox),
-        // Silly::new(SillyType::Boost, GOAL_POSITION, &skybox),
-        // Silly::new(SillyType::GoalSeeker, GOAL_POSITION, &skybox),
-        // Silly::new(SillyType::MinSpeed, GOAL_POSITION, &skybox),
-        Silly::new(SillyType::Normal, GOAL_POSITION, &skybox),
+        Silly::new(SillyType::NoGravity, GOAL_POSITION),
+        Silly::new(SillyType::Boost, GOAL_POSITION),
+        Silly::new(SillyType::GoalSeeker, GOAL_POSITION),
+        Silly::new(SillyType::MinSpeed, GOAL_POSITION),
+        Silly::new(SillyType::Normal, GOAL_POSITION),
     ];
     loop {
         let dt = get_frame_time();
@@ -96,22 +121,55 @@ async fn main() {
 
         clear_background(WHITE);
 
-        state.reset_image();
+        image = Image::gen_image_color(VIRTUAL_WIDTH as u16, VIRTUAL_HEIGHT as u16, BLACK);
+        depth_buffer = [100.0; VIRTUAL_WIDTH * VIRTUAL_HEIGHT];
         for i in &models {
-            state.draw_model(i);
+            let faces = project_planes(i, &camera);
+            draw_planes(
+                &faces,
+                image.get_image_data_mut(),
+                &mut depth_buffer,
+                &i.texture,
+            );
+            if let Some(point) = last_point {
+                let t = camera_to_screen(transform(&point, &camera, &Rotation::default()), &camera);
+                image.set_pixel(t.x as u32, t.y as u32, RED);
+            }
+
+            // draw_plane_outlines(&faces, &mut depth_buffer, image.get_image_data_mut());
+            // draw_vertices(&i, &camera, image.get_image_data_mut(), &mut depth_buffer);
         }
         for thing in &mut things {
-            if is_key_down(KeyCode::Enter) {
-                thing.tick(DETERMINED_DT, &models[0].triangles);
-            }
+            tick(DETERMINED_DT, thing, &models[0].triangles);
             thing.special();
-            thing.draw(&mut state);
+            draw_billboard(
+                thing.position,
+                vec2(0.5, 0.5),
+                &skybox,
+                &camera,
+                image.get_image_data_mut(),
+                &mut depth_buffer,
+            );
         }
-        state.draw_billboard(vec3(1.5, -2.5, -14.4), vec2(1.0, 1.0), &goal);
-        state.draw_billboard(vec3(0., 8., 0.), vec2(0.5, 0.5), &skybox);
-        state.camera.aspect_ratio = screen_height() / screen_width();
-        state.camera.update();
-        state.camera.FOV += mouse_wheel().1;
+        draw_billboard(
+            vec3(1.5, -2.5, -14.4),
+            vec2(1.0, 1.0),
+            &goal,
+            &camera,
+            image.get_image_data_mut(),
+            &mut depth_buffer,
+        );
+        draw_billboard(
+            vec3(0., 8., 0.),
+            vec2(0.5, 0.5),
+            &skybox,
+            &camera,
+            image.get_image_data_mut(),
+            &mut depth_buffer,
+        );
+        camera.aspect_ratio = screen_height() / screen_width();
+        camera.update();
+        camera.FOV += mouse_wheel().1;
 
         // for j in &mut models {
         //     j.angle.roll += dt;
@@ -119,7 +177,7 @@ async fn main() {
         //     j.angle.pitch += dt / 4.;
         // }
 
-        handle_camera(&mut state.camera, dt, &mut on_ground);
+        handle_camera(&mut camera, dt, &mut on_ground);
 
         if is_key_pressed(KeyCode::E) {
             model_index += 1;
@@ -140,7 +198,17 @@ async fn main() {
             }
         }
 
-        state.render_to_screen();
+        texture.update(&image);
+        draw_texture_ex(
+            &texture,
+            0.,
+            0.,
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(vec2(screen_width(), screen_height())),
+                ..Default::default()
+            },
+        );
 
         draw_text(
             &format!("{}", instant.elapsed().as_micros() as f64 / 1000.),
