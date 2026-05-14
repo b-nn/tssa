@@ -8,7 +8,7 @@ use engine::*;
 use models::*;
 use physics::*;
 
-use std::{env, f32::consts::PI, panic, time::Instant};
+use std::{f32::consts::PI, panic, time::Instant};
 
 use macroquad::{
     file,
@@ -94,7 +94,7 @@ async fn main() {
         let dt = get_frame_time();
         instant = Instant::now();
 
-        clear_background(WHITE);
+        clear_background(BLACK);
 
         state.reset_image();
         for i in &models {
@@ -138,6 +138,9 @@ async fn main() {
             for thing in &mut things {
                 thing.reset();
             }
+        }
+        if is_key_down(KeyCode::Escape) {
+            break;
         }
 
         state.render_to_screen();

@@ -1,6 +1,6 @@
 use crate::models::{self, Model, Triangle};
 use macroquad::prelude::*;
-use std::ops::Neg;
+use std::{ops::Neg, slice::from_raw_parts};
 
 // if the resolution is too high, it dies when image gets converted into a 1 dimensional array (you
 // can't put too much memory on the stack apparently
@@ -25,8 +25,8 @@ pub struct Camera {
 
 pub struct State {
     pub camera: Camera,
-    depth_buffer: [f32; VIRTUAL_WIDTH * VIRTUAL_HEIGHT],
-    image: Image,
+    depth_buffer: [[f32; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
+    image: [[[u8; 4]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
     texture: Texture2D,
 }
 
@@ -52,16 +52,24 @@ impl Camera {
     }
 }
 
+fn flatten_image(image: &[[[u8; 4]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT]) -> &[u8] {
+    unsafe {
+        let ptr = image as *const _ as *const u8;
+        let len = std::mem::size_of_val(image);
+        std::slice::from_raw_parts(ptr, len)
+    }
+}
+
 impl State {
     pub fn reset_image(&mut self) {
-        self.image = Image::gen_image_color(VIRTUAL_WIDTH as u16, VIRTUAL_HEIGHT as u16, BLACK);
-        self.depth_buffer = [100.0; VIRTUAL_WIDTH * VIRTUAL_HEIGHT];
+        self.image = [[[0, 0, 0, 0]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT];
+        self.depth_buffer = [[100.0; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT];
     }
     pub fn draw_model(&mut self, model: &Model) {
         let faces = project_planes(model, &self.camera);
         draw_planes(
             &faces,
-            self.image.get_image_data_mut(),
+            &mut self.image,
             &mut self.depth_buffer,
             &model.texture,
         );
@@ -72,12 +80,16 @@ impl State {
             size,
             texture,
             &self.camera,
-            self.image.get_image_data_mut(),
+            &mut self.image,
             &mut self.depth_buffer,
         );
     }
     pub fn render_to_screen(&mut self) {
-        self.texture.update(&self.image);
+        self.texture.update_from_bytes(
+            VIRTUAL_WIDTH as u32,
+            VIRTUAL_HEIGHT as u32,
+            flatten_image(&self.image),
+        );
         draw_texture_ex(
             &self.texture,
             0.,
@@ -102,8 +114,8 @@ impl State {
         texture.set_filter(FilterMode::Nearest);
         State {
             camera: Camera::default(),
-            depth_buffer: [100.0; VIRTUAL_WIDTH * VIRTUAL_HEIGHT],
-            image: Image::empty(),
+            depth_buffer: [[100.0; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
+            image: [[[12, 20, 22, 255]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
             texture: texture,
         }
     }
@@ -294,45 +306,47 @@ fn min_y(vertici: &[Vec2; 3]) -> usize {
         .floor() as usize
 }
 
-fn vec2_to_index(vector: Vec2) -> Option<usize> {
-    if vector.x < 0. || vector.y < 0. {
+fn xy_in_bounds(x: usize, y: usize) -> bool {
+    if x < 0 || y < 0 {
+        return false;
+    }
+    if x >= VIRTUAL_WIDTH || y >= VIRTUAL_HEIGHT {
+        return false;
+    }
+    true
+}
+
+fn vec2_in_bounds(vector: Vec2) -> Option<(usize, usize)> {
+    let x = vector.x as usize;
+    let y = vector.y as usize;
+    if x < 0 || y < 0 {
         return None;
     }
-    if vector.x >= VIRTUAL_WIDTH as f32 || vector.y >= VIRTUAL_HEIGHT as f32 {
+    if x >= VIRTUAL_WIDTH || y >= VIRTUAL_HEIGHT {
         return None;
     }
-    let index = vector.x.round() as usize + vector.y.round() as usize * VIRTUAL_WIDTH;
-    if index >= VIRTUAL_WIDTH * VIRTUAL_HEIGHT {
-        return None;
-    }
-    Some(index)
+    Some((x, y))
 }
 
 fn get_color(
     texture: &[[u8; 4]],
-    mut coordinates: Vec2,
+    coordinates: Vec2,
     width: usize,
     height: usize,
 ) -> Option<[u8; 4]> {
-    if coordinates.x < 0. || coordinates.y < 0. {
-        coordinates.x += 1.;
-        coordinates.y += 1.;
-    }
-    coordinates.x %= 1.;
-    coordinates.y %= 1.;
-    let index =
-        (coordinates.x * width as f32) as usize + (coordinates.y * height as f32) as usize * width;
+    let x = ((coordinates.x * width as f32) as usize).clamp(0, width);
+    let y = ((coordinates.y * height as f32) as usize).clamp(0, height);
+    let index = x + y * width;
     if index >= width * height {
         return None;
     }
     Some(texture[index])
-    // return Some(vec4(0., 0., 0., 1.));
 }
 
 pub fn draw_planes(
     faces: &Vec<Triangle>,
-    image: &mut [[u8; 4]],
-    depth_buffer: &mut [f32; (VIRTUAL_HEIGHT * VIRTUAL_WIDTH) as usize],
+    image: &mut [[[u8; 4]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
+    depth_buffer: &mut [[f32; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
     texture: &Option<Image>,
 ) {
     for face in faces {
@@ -343,7 +357,9 @@ pub fn draw_planes(
         let max = (max_x(&vertici), max_y(&vertici));
         for x in min.0..max.0 {
             for y in min.1..max.1 {
-                if depth_buffer[(x + VIRTUAL_WIDTH * y) as usize] < min_depth {
+                let c = x;
+                let r = y;
+                if depth_buffer[r][c] < min_depth {
                     continue;
                 }
                 let pixel = vec2(x as f32, y as f32);
@@ -362,12 +378,12 @@ pub fn draw_planes(
                         + 1. / depth[1] * (weight1 / total_area)
                         + 1. / depth[2] * (weight2 / total_area));
 
-                if let Some(index) = vec2_to_index(vec2(x as f32, y as f32)) {
-                    if depth_buffer[index] < true_depth {
+                if xy_in_bounds(x, y) {
+                    if depth_buffer[r][c] < true_depth {
                         continue;
                     }
 
-                    depth_buffer[index] = true_depth;
+                    depth_buffer[r][c] = true_depth;
                     match texture {
                         // WARNING: THE WEIGHTS MUST BE DIVIDED BY THE TOTAL_AREA AFTER BEING
                         // USED!!!!!! OTHERWISE THEY WILL SCALE BASED ON THE VISUAL AREA!!!!!
@@ -386,14 +402,14 @@ pub fn draw_planes(
                                 Some(x) => x,
                             };
 
-                            image[index] = [color[0], color[1], color[2], 255];
+                            image[r][c] = [color[0], color[1], color[2], 255];
                         }
                         None => {
                             let hmm = (face.normals[0] * weight0
                                 + face.normals[1] * weight1
                                 + face.normals[2] * weight2)
                                 / total_area;
-                            image[index] = [
+                            image[r][c] = [
                                 (hmm.x * 122. + 122.) as u8,
                                 (hmm.y * 122. + 122.) as u8,
                                 (hmm.z * 122. + 122.) as u8,
@@ -522,8 +538,8 @@ pub fn project_planes(model: &Model, camera: &Camera) -> Vec<Triangle> {
 // pub fn draw_vertices(
 //     model: &Model,
 //     camera: &Camera,
-//     image: &mut [[u8; 4]],
-//     depth_buffer: &mut [f32; VIRTUAL_HEIGHT * VIRTUAL_WIDTH],
+//     image: &mut [[[u8; 4]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
+//     depth_buffer: &mut [[f32;VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
 // ) {
 //     let projected_points = model
 //         .vertices
@@ -546,8 +562,8 @@ pub fn project_planes(model: &Model, camera: &Camera) -> Vec<Triangle> {
 
 pub fn draw_plane_outlines(
     faces: &Vec<Triangle>,
-    depth_buffer: &mut [f32; VIRTUAL_HEIGHT * VIRTUAL_WIDTH],
-    image: &mut [[u8; 4]],
+    depth_buffer: &mut [[f32; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
+    image: &mut [[[u8; 4]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
 ) {
     for face in faces {
         let vertici = face.vertices.map(|x| x.xy());
@@ -556,8 +572,8 @@ pub fn draw_plane_outlines(
         for index in 0..3 {
             let vertex = vertici[index];
             let depth = depth[index];
-            if let Some(x) = vec2_to_index(vertex) {
-                if depth_buffer[x] <= depth - 0.10 {
+            if let Some(point) = vec2_in_bounds(vertex) {
+                if depth_buffer[point.0][point.1] <= depth - 0.10 {
                     valid_triangle = false;
                 }
             }
@@ -573,16 +589,16 @@ pub fn draw_plane_outlines(
 
 // I added software to the end because macroquad already had a draw_line() function
 fn draw_line_software(
-    depth_buffer: &mut [f32; VIRTUAL_HEIGHT * VIRTUAL_WIDTH],
-    image: &mut [[u8; 4]],
+    depth_buffer: &mut [[f32; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
+    image: &mut [[[u8; 4]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
     point1: Vec2,
     point2: Vec2,
 ) {
     let direction = point2 - point1;
     for t in (0..=1000).map(|x| x as f32 / 1000.) {
         let position = point1 + direction * t;
-        if let Some(index) = vec2_to_index(position) {
-            image[index] = [0, 0, 0, 255];
+        if let Some(point) = vec2_in_bounds(position) {
+            image[point.1][point.0] = [0, 0, 0, 255];
         }
     }
 }
@@ -662,8 +678,8 @@ pub fn draw_billboard(
     size: Vec2,
     texture: &Option<Image>,
     camera: &Camera,
-    image: &mut [[u8; 4]],
-    depth_buffer: &mut [f32; VIRTUAL_HEIGHT * VIRTUAL_WIDTH],
+    image: &mut [[[u8; 4]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
+    depth_buffer: &mut [[f32; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
 ) {
     let mut position_in_camera_space = transform(&position, camera, &Rotation::default());
     position_in_camera_space.x -= size.x / 2.;

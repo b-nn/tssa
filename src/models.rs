@@ -62,12 +62,12 @@ pub async fn load_model_obj(file_name: &str) -> Vec<Model> {
                 .chunks(3)
                 .map(|x| vec3(x[0], x[1], x[2]))
                 .collect::<Vec<_>>();
-            let normal_indices = x
-                .mesh
-                .normal_indices
-                .chunks(3)
-                .map(|x| [x[0], x[1], x[2]])
-                .collect::<Vec<_>>();
+            // let normal_indices = x
+            //     .mesh
+            //     .normal_indices
+            //     .chunks(3)
+            //     .map(|x| [x[0], x[1], x[2]])
+            //     .collect::<Vec<_>>();
             let text_coordinates = x
                 .mesh
                 .texcoords
