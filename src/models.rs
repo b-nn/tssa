@@ -15,6 +15,12 @@ pub struct Triangle {
     pub texture_coordinates: [Vec2; 3],
 }
 
+pub struct Billboard {
+    pub position: Vec3,
+    pub size: Vec2,
+    pub texture: Option<Image>,
+}
+
 impl Triangle {
     pub fn rotate(&mut self) {
         let temp = (

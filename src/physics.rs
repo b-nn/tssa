@@ -1,11 +1,8 @@
-use std::u32;
+use crate::engine::intersection_test;
+use crate::models::Triangle;
+use macroquad::math::Vec3;
 
-use macroquad::{math::Vec3, miniquad};
-
-use crate::Drawable as OtherDrawable;
 use crate::*;
-
-const U32_MAX_AS_F32: f32 = u32::MAX as f32;
 
 #[derive(Clone)]
 pub struct Silly<'a> {
@@ -59,7 +56,7 @@ impl Silly<'_> {
 
     pub fn tick(&mut self, dt: f32, planes: &Vec<Triangle>) {
         self.velocity += self.gravity * dt;
-        let t = self.bounce(self.velocity * dt, planes, 0);
+        let _t = self.bounce(self.velocity * dt, planes, 0);
     }
 
     fn bounce(&mut self, mut movement: Vec3, planes: &Vec<Triangle>, depth: i32) -> i32 {
@@ -114,10 +111,12 @@ impl Silly<'_> {
         self.velocity = vec3(0., 0., 0.);
         self.gravity = vec3(0., -80., 0.);
     }
-}
 
-impl OtherDrawable for Silly<'_> {
-    fn draw(&self, state: &mut State) {
-        state.draw_billboard(self.position, vec2(0.5, 0.5), &self.texture);
+    pub fn as_billboard(&self) -> Billboard {
+        Billboard {
+            position: self.position,
+            size: vec2(0.5, 0.5),
+            texture: self.texture.clone(),
+        }
     }
 }

@@ -1,21 +1,16 @@
 // see https://www.youtube.com/watch?v=qjWkNZ0SXfo
 
-mod engine;
-mod models;
-mod physics;
-use engine::Camera;
 use engine::*;
-use models::*;
+use models::load_model_obj;
 use physics::*;
+use tssa::Camera;
+use tssa::models::Billboard;
+use tssa::*;
 
-use std::{f32::consts::PI, panic, time::Instant};
+use std::{f32::consts::PI, time::Instant};
 
-use macroquad::{
-    file,
-    prelude::{camera::mouse, *},
-};
+use macroquad::prelude::*;
 
-const GRAVITY: f32 = 1.0;
 const SENSITIVITY: f32 = 0.5;
 const GOAL_POSITION: Vec3 = vec3(1.5, -2.5, -14.4);
 const DETERMINED_DT: f32 = 1. / 144.;
@@ -70,15 +65,19 @@ async fn main() {
     set_cursor_grab(true);
     show_mouse(false);
     let mut _timer = 0.0;
-    let file_names = ["PLEASE", "basic", "crown", "hallways", "metaballs"];
+    let file_names = [
+        "../PLEASE",
+        "../basic",
+        "../crown",
+        "../hallways",
+        "../metaballs",
+    ];
     let mut model_index = 0;
 
-    let mut state = State::init();
+    let mut renderer = SoftwareRasterizer::init();
 
     let mut models = load_model_obj(file_names[model_index]).await;
 
-    let mut camera = Camera::default();
-    camera.angle.order = Rotation_Order::RPY;
     let mut on_ground = true;
     let mut instant;
     let skybox = load_image("crown.png").await.ok();
@@ -90,28 +89,40 @@ async fn main() {
         // Silly::new(SillyType::MinSpeed, GOAL_POSITION, &skybox),
         Silly::new(SillyType::Normal, GOAL_POSITION, &skybox),
     ];
+
+    let goal_bill = Billboard {
+        position: vec3(1.5, -2.5, -14.4),
+        size: vec2(1.0, 1.0),
+        texture: goal,
+    };
+    let skybox = Billboard {
+        position: vec3(0., 8., 0.),
+        size: vec2(3.0, 3.0),
+        texture: skybox.clone(),
+    };
+
     loop {
         let dt = get_frame_time();
         instant = Instant::now();
 
         clear_background(BLACK);
 
-        state.reset_image();
+        renderer.clear_image(BLACK);
         for i in &models {
-            state.draw_model(i);
+            renderer.draw_model(i);
         }
         for thing in &mut things {
             if is_key_down(KeyCode::Enter) {
                 thing.tick(DETERMINED_DT, &models[0].triangles);
             }
             thing.special();
-            thing.draw(&mut state);
+            renderer.draw_billboard(&thing.as_billboard());
         }
-        state.draw_billboard(vec3(1.5, -2.5, -14.4), vec2(1.0, 1.0), &goal);
-        state.draw_billboard(vec3(0., 8., 0.), vec2(0.5, 0.5), &skybox);
-        state.camera.aspect_ratio = screen_height() / screen_width();
-        state.camera.update();
-        state.camera.FOV += mouse_wheel().1;
+        renderer.draw_billboard(&goal_bill);
+        renderer.draw_billboard(&skybox);
+        renderer.camera.aspect_ratio = screen_height() / screen_width();
+        renderer.camera.update();
+        renderer.camera.FOV += mouse_wheel().1;
 
         // for j in &mut models {
         //     j.angle.roll += dt;
@@ -119,7 +130,7 @@ async fn main() {
         //     j.angle.pitch += dt / 4.;
         // }
 
-        handle_camera(&mut state.camera, dt, &mut on_ground);
+        handle_camera(&mut renderer.camera, dt, &mut on_ground);
 
         if is_key_pressed(KeyCode::E) {
             model_index += 1;
@@ -143,7 +154,7 @@ async fn main() {
             break;
         }
 
-        state.render_to_screen();
+        renderer.present();
 
         draw_text(
             &format!("{}", instant.elapsed().as_micros() as f64 / 1000.),

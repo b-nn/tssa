@@ -1,6 +1,6 @@
-use crate::models::{self, Model, Triangle};
+use crate::models::{Billboard, Model, Triangle};
+use crate::{Camera, Lerp, Renderer, Rotation, RotationOrder};
 use macroquad::prelude::*;
-use std::{ops::Neg, slice::from_raw_parts};
 
 // if the resolution is too high, it dies when image gets converted into a 1 dimensional array (you
 // can't put too much memory on the stack apparently
@@ -10,46 +10,14 @@ const DISABLE_BACKFACE_CULLING: bool = false;
 const NEAR_PLANE: f32 = 0.001;
 
 pub trait Drawable {
-    fn draw(&self, state: &mut State);
+    fn draw(&self, renderer: &mut dyn Renderer);
 }
 
-pub struct Camera {
-    pub position: Vec3,
-    pub velocity: Vec3,
-    pub angle: Rotation,
-    pub FOV: f32,
-    pub aspect_ratio: f32, // expressed in height:width, aka 16:9 would be 9:16
-    width_multiplier: f32,
-    height_multiplier: f32,
-}
-
-pub struct State {
+pub struct SoftwareRasterizer {
     pub camera: Camera,
     depth_buffer: [[f32; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
     image: [[[u8; 4]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
     texture: Texture2D,
-}
-
-impl Camera {
-    pub fn update(&mut self) {
-        self.width_multiplier = (self.FOV.min(160.).max(20.) / 2.).to_radians().tan();
-        self.height_multiplier = self.aspect_ratio * self.width_multiplier;
-        self.width_multiplier = 1. / self.width_multiplier;
-        self.height_multiplier = 1. / self.height_multiplier;
-    }
-    pub fn default() -> Self {
-        let mut t = Camera {
-            position: Vec3::ZERO,
-            velocity: Vec3::ZERO,
-            angle: Rotation::default(),
-            aspect_ratio: 9. / 16.,
-            FOV: 90.,
-            width_multiplier: 0.,
-            height_multiplier: 0.,
-        };
-        t.update();
-        t
-    }
 }
 
 fn flatten_image(image: &[[[u8; 4]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT]) -> &[u8] {
@@ -60,12 +28,35 @@ fn flatten_image(image: &[[[u8; 4]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT]) -> &[u8] {
     }
 }
 
-impl State {
-    pub fn reset_image(&mut self) {
-        self.image = [[[0, 0, 0, 0]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT];
+impl SoftwareRasterizer {
+    pub fn init() -> Self {
+        let temp_image = Image::gen_image_color(
+            VIRTUAL_WIDTH.try_into().unwrap(),
+            VIRTUAL_HEIGHT.try_into().unwrap(),
+            WHITE,
+        );
+        let texture = Texture2D::from_image(&temp_image);
+        texture.set_filter(FilterMode::Nearest);
+        SoftwareRasterizer {
+            camera: Camera::default(),
+            depth_buffer: [[100.0; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
+            image: [[[12, 20, 22, 255]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
+            texture: texture,
+        }
+    }
+}
+
+impl Renderer for SoftwareRasterizer {
+    fn clear_image(&mut self, color: Color) {
+        self.image = [[[
+            (color.r * 255.) as u8,
+            (color.g * 255.) as u8,
+            (color.b * 255.) as u8,
+            (color.a * 255.) as u8,
+        ]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT];
         self.depth_buffer = [[100.0; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT];
     }
-    pub fn draw_model(&mut self, model: &Model) {
+    fn draw_model(&mut self, model: &Model) {
         let faces = project_planes(model, &self.camera);
         draw_planes(
             &faces,
@@ -74,17 +65,17 @@ impl State {
             &model.texture,
         );
     }
-    pub fn draw_billboard(&mut self, position: Vec3, size: Vec2, texture: &Option<Image>) {
+    fn draw_billboard(&mut self, billboard: &Billboard) {
         draw_billboard(
-            position,
-            size,
-            texture,
+            billboard.position,
+            billboard.size,
+            &billboard.texture,
             &self.camera,
             &mut self.image,
             &mut self.depth_buffer,
         );
     }
-    pub fn render_to_screen(&mut self) {
+    fn present(&mut self) {
         self.texture.update_from_bytes(
             VIRTUAL_WIDTH as u32,
             VIRTUAL_HEIGHT as u32,
@@ -100,91 +91,6 @@ impl State {
                 ..Default::default()
             },
         );
-    }
-    pub fn draw(&mut self, object: &dyn Drawable) {
-        object.draw(self);
-    }
-    pub fn init() -> Self {
-        let temp_image = Image::gen_image_color(
-            VIRTUAL_WIDTH.try_into().unwrap(),
-            VIRTUAL_HEIGHT.try_into().unwrap(),
-            WHITE,
-        );
-        let texture = Texture2D::from_image(&temp_image);
-        texture.set_filter(FilterMode::Nearest);
-        State {
-            camera: Camera::default(),
-            depth_buffer: [[100.0; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
-            image: [[[12, 20, 22, 255]; VIRTUAL_WIDTH]; VIRTUAL_HEIGHT],
-            texture: texture,
-        }
-    }
-}
-
-#[derive(Clone)]
-pub struct Rotation {
-    pub roll: f32,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub order: Rotation_Order,
-}
-
-#[derive(Clone)]
-pub enum Rotation_Order {
-    RPY,
-    YPR,
-}
-
-trait Lerp<T> {
-    fn lerp_in_place(&mut self, point: T, t: f32);
-}
-
-impl Lerp<Vec2> for Vec2 {
-    fn lerp_in_place(&mut self, point: Vec2, t: f32) {
-        *self = *self * (1. - t) + point * t;
-    }
-}
-
-impl Lerp<Vec3> for Vec3 {
-    fn lerp_in_place(&mut self, point: Vec3, t: f32) {
-        *self = *self * (1. - t) + point * t;
-    }
-}
-
-impl std::fmt::Debug for Rotation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Rotation")
-            .field("roll", &self.roll)
-            .field("yaw", &self.yaw)
-            .field("pitch", &self.pitch)
-            .finish()
-    }
-}
-
-impl Default for Rotation {
-    fn default() -> Self {
-        Self {
-            roll: 0.,
-            yaw: 0.,
-            pitch: 0.,
-            order: Rotation_Order::RPY,
-        }
-    }
-}
-
-impl Neg for Rotation {
-    type Output = Self;
-
-    fn neg(self) -> Self::Output {
-        Rotation {
-            roll: -self.roll,
-            yaw: -self.yaw,
-            pitch: -self.pitch,
-            order: match self.order {
-                Rotation_Order::RPY => Rotation_Order::YPR,
-                Rotation_Order::YPR => Rotation_Order::RPY,
-            },
-        }
     }
 }
 
@@ -215,7 +121,7 @@ pub fn camera_to_screen(point: Vec3, camera: &Camera) -> Vec3 {
 
 fn rotate(point: Vec3, rotation: &Rotation) -> Vec3 {
     match rotation.order {
-        Rotation_Order::RPY => {
+        RotationOrder::RPY => {
             let temp = Vec3 {
                 x: point.x * rotation.roll.cos() - point.y * rotation.roll.sin(),
                 y: point.x * rotation.roll.sin() + point.y * rotation.roll.cos(),
@@ -232,7 +138,7 @@ fn rotate(point: Vec3, rotation: &Rotation) -> Vec3 {
                 z: temp.y * rotation.pitch.sin() + temp.z * rotation.pitch.cos(),
             }
         }
-        Rotation_Order::YPR => {
+        RotationOrder::YPR => {
             let temp = Vec3 {
                 x: point.x,
                 y: point.y * rotation.pitch.cos() - point.z * rotation.pitch.sin(),
@@ -307,9 +213,6 @@ fn min_y(vertici: &[Vec2; 3]) -> usize {
 }
 
 fn xy_in_bounds(x: usize, y: usize) -> bool {
-    if x < 0 || y < 0 {
-        return false;
-    }
     if x >= VIRTUAL_WIDTH || y >= VIRTUAL_HEIGHT {
         return false;
     }
@@ -319,9 +222,6 @@ fn xy_in_bounds(x: usize, y: usize) -> bool {
 fn vec2_in_bounds(vector: Vec2) -> Option<(usize, usize)> {
     let x = vector.x as usize;
     let y = vector.y as usize;
-    if x < 0 || y < 0 {
-        return None;
-    }
     if x >= VIRTUAL_WIDTH || y >= VIRTUAL_HEIGHT {
         return None;
     }
